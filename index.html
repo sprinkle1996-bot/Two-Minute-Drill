@@ -3,25 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Two-Minute Drill · 25-Year Historical NFL Play-Calling Game</title>
+  <title>Two-Minute Drill · 25-Year Historical NFL Play-Calling</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- Top Navigation -->
+  <!-- Broadcast Topbar -->
   <header class="topbar">
     <div class="topbar-inner">
-      <div class="brand" id="nav-home">
-        <span class="brand-clock">2:00</span>
-        <span class="brand-title">Two-Minute Drill</span>
-        <span class="brand-era">2001–2026</span>
+      <button class="icon-btn" id="nav-home" title="Home">🏠</button>
+      <div class="brand-center" id="brand-center">
+        <div class="brand-title">TWO-MINUTE DRILL</div>
+        <div class="brand-sub" id="topbar-sub">2001–2026 HISTORICAL EDITION</div>
       </div>
-      <nav class="nav-tabs" aria-label="Main navigation">
+      <nav class="nav-pills" aria-label="Main navigation">
         <button class="nav-btn active" data-view="home">Home</button>
         <button class="nav-btn" data-view="daily">Daily</button>
         <button class="nav-btn" data-view="survivor">Survivor</button>
         <button class="nav-btn" data-view="boss">Boss</button>
         <button class="nav-btn" data-view="practice">Archive</button>
-        <button class="nav-btn" data-view="report">Report Card</button>
+        <button class="nav-btn" data-view="report">Stats</button>
       </nav>
     </div>
   </header>
@@ -61,7 +61,7 @@
           <div class="mode-icon">👻</div>
           <div class="mode-body">
             <h3>Boss Battle: The Ghost</h3>
-            <p>An adaptive defense that reads your tendencies and counters your favorite calls.</p>
+            <p>An elite adaptive DC that tracks your targets, doubles your hot hand, and baits tendencies.</p>
             <span class="mode-stat" id="home-boss-record">Record: 0-0</span>
           </div>
         </div>
@@ -70,7 +70,7 @@
           <div class="mode-body">
             <h3>25-Year Archive & Practice</h3>
             <p>Replay iconic real endings from 2001 to 2025 with authentic era-specific NFL rules.</p>
-            <span class="mode-stat" id="home-archive-count">25+ Real Scenarios</span>
+            <span class="mode-stat" id="home-archive-count">25 Real Scenarios</span>
           </div>
         </div>
         <div class="mode-card" data-launch="report">
@@ -86,87 +86,112 @@
 
     <!-- ================= GAMEPLAY VIEW ================= -->
     <section id="view-game" class="view">
-      <!-- Era Rules Banner -->
-      <div class="era-banner" id="game-era-banner">
-        <div class="era-banner-left">
-          <strong id="era-banner-year">2007 NFL Rulebook</strong>
-          <span id="era-banner-summary">Kickoff: 30 · TB: 20 · PAT: 20 yd · OT: Sudden Death</span>
+      <!-- Compact Broadcast Scoreboard -->
+      <div class="broadcast-bug">
+        <div class="bug-side bug-left">
+          <div class="team-stripe stripe-user"></div>
+          <div class="team-block">
+            <div class="team-line">
+              <span class="bug-abbr" id="sb-away-abbr">KC</span>
+              <span class="you-tag">YOU</span>
+              <span class="poss-ball" id="poss-user">🏈</span>
+            </div>
+            <div class="to-bars" id="sb-away-tos"></div>
+          </div>
         </div>
-        <button class="btn-link" id="btn-toggle-rules">View Era Rules ▾</button>
+
+        <div class="bug-center">
+          <span class="bug-score" id="sb-away-score">0</span>
+          <div class="bug-clock-box">
+            <span class="bug-qtr" id="sb-qtr">Q4</span>
+            <span class="bug-clock" id="sb-clock">2:00</span>
+          </div>
+          <span class="bug-score" id="sb-home-score">0</span>
+        </div>
+
+        <div class="bug-side bug-right">
+          <div class="team-block right">
+            <div class="team-line right">
+              <span class="poss-ball hidden" id="poss-opp">🏈</span>
+              <span class="bug-abbr" id="sb-home-abbr">BUF</span>
+            </div>
+            <div class="to-bars right" id="sb-home-tos"></div>
+          </div>
+          <div class="team-stripe stripe-opp"></div>
+        </div>
+      </div>
+
+      <!-- Compact Era Rulebook Strip -->
+      <div class="era-strip" id="game-era-banner">
+        <div>
+          <strong id="era-banner-year">2021 Rules</strong>
+          <span id="era-banner-summary">KO: 35 · TB: 25 · PAT: 33 yd</span>
+        </div>
+        <button class="btn-link" id="btn-toggle-rules">Era Rules ▾</button>
       </div>
       <div class="era-rules-drawer hidden" id="era-rules-drawer"></div>
 
-      <!-- Scorebug -->
-      <div class="scorebug">
-        <div class="sb-team" id="sb-away">
-          <span class="sb-abbr" id="sb-away-abbr">AWY</span>
-          <span class="sb-score" id="sb-away-score">0</span>
-          <div class="sb-tos" id="sb-away-tos"></div>
-        </div>
-        <div class="sb-center">
-          <div class="sb-clock-row">
-            <span class="sb-qtr" id="sb-qtr">Q4</span>
-            <span class="sb-clock" id="sb-clock">2:00</span>
+      <!-- Vertical All-22 Field Container -->
+      <div class="field-stage">
+        <div class="field-hud-top">
+          <div class="hud-left">
+            <div class="hud-situation" id="sb-down">1st & 10 · own 25 · clock stopped</div>
+            <div class="matchup-legend">
+              <span>worse</span>
+              <span class="legend-grad"></span>
+              <span>better</span>
+            </div>
           </div>
-          <div class="sb-down" id="sb-down">1st & 10 · OWN 25</div>
+          <div class="hud-right">
+            <span class="hud-pill" id="def-look-badge">Cover 3</span>
+            <span class="hud-pill hud-wp">WP <strong id="wp-val">35%</strong></span>
+          </div>
         </div>
-        <div class="sb-team" id="sb-home">
-          <div class="sb-tos" id="sb-home-tos"></div>
-          <span class="sb-score" id="sb-home-score">0</span>
-          <span class="sb-abbr" id="sb-home-abbr">HME</span>
+        <canvas id="field-canvas" width="680" height="520"></canvas>
+      </div>
+
+      <!-- Post-Play Analytics & Critique Card -->
+      <div class="feedback-card" id="feedback-card">
+        <div class="fb-main" id="fb-main">
+          <div class="fb-yd-head" id="fb-yd-head">PRE-SNAP</div>
+          <div class="fb-row">
+            <div class="fb-delta-box" id="fb-delta-box">—</div>
+            <div class="fb-text-col">
+              <div class="fb-desc" id="fb-desc">Read the defense's shell and matchup colors, then call your play below.</div>
+              <div class="fb-wp-line" id="fb-wp-line">Win chance 50%</div>
+            </div>
+          </div>
+        </div>
+        <div class="fb-critique hidden" id="fb-critique">
+          <div class="crit-head">
+            <span class="crit-badge" id="crit-badge">✓</span>
+            <span id="crit-title"></span>
+          </div>
+          <p class="crit-body" id="crit-body"></p>
         </div>
       </div>
 
-      <!-- Win Probability & Grade Bar -->
-      <div class="wp-bar-wrap">
-        <div class="wp-labels">
-          <span>Win Prob: <strong id="wp-val">35%</strong> <span id="wp-delta" class="wp-delta"></span></span>
-          <span id="game-mode-badge" class="pill pill-muted">Daily</span>
-          <span>Drive Grade: <strong id="drive-score-live">—</strong></span>
-        </div>
-        <div class="wp-track">
-          <div class="wp-fill" id="wp-fill" style="width: 35%"></div>
-        </div>
-      </div>
-
-      <!-- Interactive Field Canvas -->
-      <div class="field-wrap">
-        <canvas id="field-canvas" width="900" height="340"></canvas>
-        <div class="field-overlay hidden" id="play-result-banner">
-          <div class="grade-pill" id="result-grade-pill">✓ Optimal</div>
-          <div class="result-text" id="result-play-text"></div>
-          <div class="result-sub" id="result-play-sub"></div>
-        </div>
-      </div>
-
-      <!-- Pre-Snap Intel / Defensive Look -->
-      <div class="intel-bar" id="intel-bar">
-        <div class="intel-item">
-          <span class="intel-label">Defense Look</span>
-          <strong id="def-look-badge" class="look-badge">Base (4-3)</strong>
-        </div>
-        <div class="intel-item">
-          <span class="intel-label">Personnel</span>
-          <strong id="off-personnel-badge">11 Personnel</strong>
-        </div>
-        <div class="intel-item">
-          <span class="intel-label">Scenario</span>
-          <strong id="scenario-title-mini">—</strong>
-        </div>
-      </div>
-
-      <!-- Play-Calling Console (Offense / Defense / Special Teams) -->
+      <!-- YOUR CALL Console -->
       <div class="console-card" id="play-console">
+        <div class="your-call-header">
+          <div class="yc-left">
+            <span class="yc-title">YOUR CALL</span>
+            <span class="yc-spot" id="yc-spot">1st & 10 · own 25</span>
+          </div>
+          <div class="yc-right">
+            <button class="btn-drawing active" id="btn-toggle-drawing">✓ Routes</button>
+          </div>
+        </div>
+
         <!-- Tempo & Clock Controls -->
         <div class="tempo-row" id="tempo-row">
           <div class="tempo-group">
-            <span class="tempo-label">Tempo:</span>
             <button class="chip active" data-tempo="huddle">Huddle</button>
             <button class="chip" data-tempo="hurry">Hurry-Up</button>
             <button class="chip" data-tempo="milk">Milk Clock</button>
           </div>
           <div class="clock-actions">
-            <button class="chip chip-warn" id="btn-timeout">Timeout</button>
+            <button class="chip chip-warn" id="btn-timeout">TO (3)</button>
             <button class="chip" id="btn-spike">Spike</button>
             <button class="chip" id="btn-kneel">Kneel</button>
           </div>
@@ -181,12 +206,14 @@
           <button class="cat-tab" data-cat="special">Kick / 4th</button>
         </div>
 
-        <!-- Receiver Route Customizer (Shown on Pass tab) -->
+        <!-- Receiver Route & Matchup Selector -->
         <div class="route-bar" id="route-bar">
           <div class="route-bar-header">
-            <span>Target & Route (optional override):</span>
-            <button class="btn-link" id="btn-pa-toggle">Play Action: OFF</button>
-            <button class="btn-link" id="btn-oob-toggle">Sideline Focus: OFF</button>
+            <span>Tap a receiver (or tap on the field) to target & cycle routes:</span>
+            <div class="route-toggles">
+              <button class="btn-link" id="btn-pa-toggle">Play Action: OFF</button>
+              <button class="btn-link" id="btn-oob-toggle">Sideline: OFF</button>
+            </div>
           </div>
           <div class="receivers-row" id="receivers-row"></div>
         </div>
@@ -194,15 +221,15 @@
         <!-- Plays Grid -->
         <div class="plays-grid" id="plays-grid"></div>
 
-        <!-- Defense Console (Shown when opponent has ball) -->
+        <!-- Defense Console -->
         <div class="defense-console hidden" id="defense-console">
           <div class="def-header">
-            <h3>You're on Defense — Call the Look</h3>
-            <button class="chip chip-warn" id="btn-def-timeout">Call Timeout</button>
+            <h3>You're on Defense — Call Coverage</h3>
+            <button class="chip chip-warn" id="btn-def-timeout">Timeout</button>
           </div>
           <div class="plays-grid" id="def-plays-grid"></div>
           <div class="def-footer">
-            <button class="btn btn-secondary btn-sm" id="btn-sim-def-drive">Let Coordinator Call Rest of Drive ⏭</button>
+            <button class="btn btn-secondary btn-sm" id="btn-sim-def-drive">Sim Rest of Drive ⏭</button>
           </div>
         </div>
 
@@ -218,17 +245,17 @@
         </div>
       </div>
 
-      <!-- Drive Play-by-Play Log -->
+      <!-- Drive Log -->
       <div class="log-card">
         <div class="log-header">
-          <h3>Drive Play-by-Play</h3>
+          <h3>Drive Log</h3>
           <span id="log-play-count">0 snaps</span>
         </div>
         <div class="log-list" id="play-log-list"></div>
       </div>
     </section>
 
-    <!-- ================= POST-GAME RESULTS MODAL / VIEW ================= -->
+    <!-- ================= POST-GAME RESULTS VIEW ================= -->
     <section id="view-results" class="view">
       <div class="results-card">
         <div class="results-banner" id="res-outcome-banner">VICTORY</div>
@@ -268,7 +295,7 @@
       </div>
     </section>
 
-    <!-- ================= ARCHIVE / PRACTICE VIEW ================= -->
+    <!-- ================= ARCHIVE VIEW ================= -->
     <section id="view-practice" class="view">
       <div class="archive-header">
         <h2>25-Year Real NFL Scenario Archive (2001–2025)</h2>
