@@ -1,14 +1,17 @@
 /* ==========================================================================
-   TWO-MINUTE DRILL (2001–2026) — app.js (PART A: CORE ENGINE)
-   Paste Part B directly below this block to complete app.js.
+   TWO-MINUTE DRILL (2001–2026) — COMPLETE app.js
+   Includes: 27-play offense playbook, 8 defensive looks, The Ghost Boss AI,
+   Win Probability grading, 11-on-11 animated canvas + route trees, all modes,
+   and Season Report Card.
    ========================================================================== */
 
 const STORAGE_KEY = "tmd_25yr_stats_v1";
+const $ = (id) => document.getElementById(id);
 
 // -------------------- PERSISTENT PLAYER STATS --------------------
 function defaultStats() {
   return {
-    dailyCompleted: {}, // { "YYYY-MM-DD": { score, won, grid, scenarioId, doubleHeaderScore } }
+    dailyCompleted: {}, // { "YYYY-MM-DD": { score, won, grid, scenarioId } }
     streak: 0,
     lastDailyDate: null,
     freezes: 0,
@@ -21,7 +24,7 @@ function defaultStats() {
     scores: [],
     coachTallies: {},
     badges: {},
-    history: [] // recent 25 drives
+    history: []
   };
 }
 
@@ -155,7 +158,7 @@ function createGameState(scenario, mode = "daily", extra = {}) {
 
     // Overtime tracking
     inOT: scenario.quarter === "OT",
-    otPossessions: scenario.quarter === "OT" ? 1 : 0, // if starting in OT, opp already kicked FG (e.g. SB LVIII)
+    otPossessions: scenario.quarter === "OT" ? 1 : 0,
     otFirstDrivePoints: scenario.quarter === "OT" ? (scenario.oppScore - scenario.userScore) : 0,
 
     // UI & Play-calling selections
@@ -183,7 +186,7 @@ function createGameState(scenario, mode = "daily", extra = {}) {
     },
 
     // Analytics & grading log
-    snaps: [], // { callName, grade, symbol, color, wpBefore, wpAfter, wpLoss, text, isDefense }
+    snaps: [],
     tendencies: { pass: 0, run: 0, deep: 0, hurry: 0, fourthGo: 0, trick: 0 },
     startWP: 0.5,
     currentWP: 0.5,
@@ -202,18 +205,15 @@ function estimateWinProb(s) {
   const diff = s.userScore - s.oppScore;
   const t = Math.max(0, s.clock);
 
-  // Game already expired
   if (t <= 0 && !s.awaitingPAT) {
     if (diff > 0) return 1;
     if (diff < 0) return 0;
     return 0.5;
   }
 
-  // Base logistic curve from score differential & time remaining
   const timeWeight = Math.max(0.18, Math.sqrt(t / 300));
-  let z = (diff / (3.8 * timeWeight));
+  let z = diff / (3.8 * timeWeight);
 
-  // Possession & field position adjustment
   const posSign = s.possession === "user" ? 1 : -1;
   const fgDist = 100 - s.yardLine + 17;
   const inFGRange = fgDist <= (s.scenario.kickerRange || 54);
@@ -223,17 +223,14 @@ function estimateWinProb(s) {
   if (s.down === 4 && s.toGo > 3 && !inFGRange) fieldBonus -= 0.55;
   if (s.down === 3 && s.toGo >= 10) fieldBonus -= 0.25;
 
-  // Timeout value late in game
   const toVal = ((s.userTO - s.oppTO) * 0.14) * (t < 150 ? 1.3 : 0.6);
 
-  // Era OT adjustment when tied late
   if (diff === 0 && t < 30 && s.rules.otBothPossess) {
     z += 0.05 * posSign;
   }
 
   z += posSign * (0.45 + fieldBonus) + toVal;
 
-  // Clamped sigmoid
   const wp = 1 / (1 + Math.exp(-z));
   return Math.max(0.01, Math.min(0.99, wp));
 }
@@ -242,21 +239,11 @@ function estimateWinProb(s) {
 function pickDefensiveLook(s) {
   const looks = ["Base", "Blitz", "Loaded Box", "Soft Shell", "Nickel"];
 
-  // Situational baseline
-  if (s.yardLine >= 95) {
-    if (Math.random() < 0.55) return "Goal Line";
-  }
-  if (s.clock <= 20 && s.yardLine < 75 && s.userScore < s.oppScore) {
-    return "Prevent";
-  }
-  if (s.down === 3 && s.toGo >= 10) {
-    return Math.random() < 0.5 ? "Soft Shell" : "Blitz";
-  }
-  if (s.toGo <= 2) {
-    return Math.random() < 0.6 ? "Loaded Box" : "Blitz";
-  }
+  if (s.yardLine >= 95 && Math.random() < 0.55) return "Goal Line";
+  if (s.clock <= 20 && s.yardLine < 75 && s.userScore < s.oppScore) return "Prevent";
+  if (s.down === 3 && s.toGo >= 10) return Math.random() < 0.5 ? "Soft Shell" : "Blitz";
+  if (s.toGo <= 2) return Math.random() < 0.6 ? "Loaded Box" : "Blitz";
 
-  // Boss Mode: The Ghost adapts to your play-calling tendencies
   if (s.mode === "boss") {
     const g = s.ghost;
     const total = g.passCount + g.runCount;
@@ -285,16 +272,14 @@ function pickDefensiveLook(s) {
 
 // -------------------- EXPECTED WP GRADING ENGINE --------------------
 function evaluatePlayEV(s, play) {
-  // Fast analytical expected-WP estimate for a given play in the current situation
   const diff = s.userScore - s.oppScore;
   const fgDist = 100 - s.yardLine + 17;
   const kickerRange = s.scenario.kickerRange || 54;
 
-  // Special teams EV
   if (play.id === "field_goal") {
     const makeProb = fgMakeProbability(fgDist, kickerRange);
-    if (diff < -3 && s.clock < 45) return Math.max(0.01, s.currentWP - 0.25); // Down 4+ late, FG doesn't tie
-    if (diff > 0 && s.down < 4 && s.clock > 25) return Math.max(0.05, s.currentWP - 0.08); // Early kick while ahead
+    if (diff < -3 && s.clock < 45) return Math.max(0.01, s.currentWP - 0.25);
+    if (diff > 0 && s.down < 4 && s.clock > 25) return Math.max(0.05, s.currentWP - 0.08);
     const simMake = { ...s, userScore: s.userScore + 3, possession: "opp", yardLine: s.rules.touchbackSpot, clock: Math.max(0, s.clock - 6) };
     const simMiss = { ...s, possession: "opp", yardLine: Math.max(20, 100 - (s.yardLine - 7)), clock: Math.max(0, s.clock - 6) };
     return makeProb * estimateWinProb(simMake) + (1 - makeProb) * estimateWinProb(simMiss);
@@ -312,11 +297,9 @@ function evaluatePlayEV(s, play) {
     return s.rules.onsideProb * 0.45 + (1 - s.rules.onsideProb) * 0.05;
   }
 
-  // Offensive scrimmage plays EV
   let expectedYds = 0;
   let turnoverProb = 0.02;
-  let oobProb = play.oob || 0.1;
-
+  const oobProb = play.oob || 0.1;
   const lookMatch = (play.beats || []).includes(s.defLook) ? 1.18 : (play.weak || []).includes(s.defLook) ? 0.78 : 1.0;
 
   if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
@@ -328,17 +311,14 @@ function evaluatePlayEV(s, play) {
     turnoverProb = (play.intRate || 0.03) * (lookMatch < 1 ? 1.3 : 0.85);
   }
 
-  // Time cost
   const runoff = s.clockRunning ? getTempoRunoff(s.tempo) : 0;
   const playTime = (play.time || 6) + runoff;
   const nextClock = Math.max(0, s.clock - playTime);
 
-  // Penalize burning clock when trailing late with no TOs
   let clockPenalty = 0;
   if (diff < 0 && s.clock < 45 && s.userTO === 0 && oobProb < 0.25 && play.cat === "run") {
     clockPenalty = 0.12;
   }
-  // Penalize throwing when you can kneel out the game
   if (diff > 0 && s.oppTO === 0 && s.clock <= (4 - s.down + 1) * 38 && play.cat === "pass") {
     clockPenalty = 0.14;
   }
@@ -367,7 +347,6 @@ function evaluatePlayEV(s, play) {
 }
 
 function gradeDecision(s, chosenPlay) {
-  // Compare chosen play's EV against the best available play in this exact spot
   const candidates = OFFENSE_PLAYS.filter((p) => {
     if (p.id === "onside_kick") return false;
     if (p.id === "punt" && s.down < 4) return false;
@@ -438,7 +417,7 @@ function handleClockAction(action) {
       wpAfter: s.currentWP,
       text: `${s.scenario.userTeam} calls Timeout (${s.userTO} left). Clock stops at ${formatClock(s.clock)}.`
     });
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
@@ -462,14 +441,13 @@ function handleClockAction(action) {
       text: `${s.scenario.qb} spikes the ball to stop the clock (${formatClock(s.clock)}).`
     });
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
   if (action === "kneel") {
     if (s.possession !== "user") return;
     const wpBefore = s.currentWP;
-    const runoff = s.clockRunning ? 38 : 38;
     const oppUsesTO = s.oppTO > 0 && s.userScore > s.oppScore && s.clock > 5;
     let timeLost = 2;
     let note = "";
@@ -478,7 +456,7 @@ function handleClockAction(action) {
       s.clockRunning = false;
       note = ` ${s.scenario.oppTeam} burns a timeout (${s.oppTO} left).`;
     } else {
-      timeLost = Math.min(s.clock, runoff);
+      timeLost = Math.min(s.clock, 38);
       s.clockRunning = true;
     }
     s.clock = Math.max(0, s.clock - timeLost);
@@ -500,7 +478,7 @@ function handleClockAction(action) {
       text: `${s.scenario.qb} kneels for -1 yd.${note}`
     });
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
   }
 }
 
@@ -512,7 +490,6 @@ function callOffensePlay(playId) {
   const play = OFFENSE_PLAYS.find((p) => p.id === playId);
   if (!play) return;
 
-  // Enforce era-specific Onside Kick rule
   if (play.id === "onside_kick") {
     if (s.rules.onsideRequiresDeclare && s.rules.season === 2024 && s.userScore >= s.oppScore) {
       alert("2024 NFL Rule: You can only declare an onside kick in the 4th quarter while trailing.");
@@ -523,7 +500,6 @@ function callOffensePlay(playId) {
   const wpBefore = s.currentWP;
   const grading = gradeDecision(s, play);
 
-  // Track user tendencies (for Coach Match & The Ghost Boss AI)
   if (play.cat === "pass" || play.cat === "rpo") {
     s.tendencies.pass++;
     s.ghost.passCount++;
@@ -543,7 +519,6 @@ function callOffensePlay(playId) {
     const prevClock = s.clock;
     s.clock = Math.max(0, s.clock - runoff);
 
-    // Automatic Two-Minute Warning check
     if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
       s.clock = 120;
       s.twoMinWarned = true;
@@ -558,7 +533,7 @@ function callOffensePlay(playId) {
         text: "Clock hit 0:00 before the ball could be snapped!"
       });
       checkEndOrTurnover(s);
-      if (typeof renderGame === "function") renderGame();
+      renderGame();
       return;
     }
   }
@@ -573,11 +548,11 @@ function callOffensePlay(playId) {
     if (made) {
       s.userScore += 3;
       const text = `${dist}-yard Field Goal is GOOD! (${s.scenario.userTeam} ${s.userScore}, ${s.scenario.oppTeam} ${s.oppScore})`;
-      if (typeof animateFieldPlay === "function") animateFieldPlay({ type: "fg", made: true, startYd: s.yardLine, endYd: 100 });
+      animateFieldPlay({ type: "fg", made: true, startYd: s.yardLine, endYd: 100 });
       handlePostScore(s, "FG", text, grading, wpBefore);
     } else {
       const text = `${dist}-yard Field Goal is NO GOOD! Turnover on downs.`;
-      if (typeof animateFieldPlay === "function") animateFieldPlay({ type: "fg", made: false, startYd: s.yardLine, endYd: 100 });
+      animateFieldPlay({ type: "fg", made: false, startYd: s.yardLine, endYd: 100 });
       s.possession = "opp";
       s.yardLine = Math.max(20, 100 - (s.yardLine - 7));
       s.down = 1;
@@ -586,12 +561,13 @@ function callOffensePlay(playId) {
       logSnap(s, { callName: `FG (${dist} yd)`, ...grading, wpBefore, wpAfter: s.currentWP, text });
       checkEndOrTurnover(s);
     }
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
   // Handle Punt
   if (play.id === "punt") {
+    const startYd = s.yardLine;
     const puntYds = Math.round(41 + Math.random() * 14);
     s.clock = Math.max(0, s.clock - 7);
     s.clockRunning = false;
@@ -609,15 +585,14 @@ function callOffensePlay(playId) {
       wpAfter: s.currentWP,
       text: `Punt travels ${puntYds} yds. ${s.scenario.oppTeam} takes over at their own ${oppSpot}.`
     });
-    if (typeof animateFieldPlay === "function") animateFieldPlay({ type: "punt", startYd: 100 - oppSpot, endYd: oppSpot });
+    animateFieldPlay({ type: "punt", startYd, endYd: Math.min(100, land) });
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
   // Scrimmage play simulation
   const lookMatch = (play.beats || []).includes(s.defLook) ? 1.16 : (play.weak || []).includes(s.defLook) ? 0.80 : 1.0;
-  // Ghost repeat-play penalty
   const repeatPenalty = (s.mode === "boss" && s.ghost.lastPlayId === play.id) ? 0.82 : 1.0;
   s.ghost.lastPlayId = play.id;
 
@@ -626,7 +601,6 @@ function callOffensePlay(playId) {
   const prevClock = s.clock;
   s.clock = Math.max(0, s.clock - playDuration);
 
-  // Two-Minute Warning check after play
   let hitTwoMin = false;
   if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
     s.clock = 120;
@@ -641,7 +615,6 @@ function callOffensePlay(playId) {
   let wentOOB = false;
 
   if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
-    // Run resolution
     const runner = play.id === "qb_sneak" || play.id === "qb_keeper"
       ? s.scenario.qb
       : (s.scenario.receivers.find((r) => r.pos === "RB") || s.scenario.receivers[0]).name;
@@ -652,12 +625,11 @@ function callOffensePlay(playId) {
     } else {
       const raw = (play.avgYds || 4) * lookMatch * repeatPenalty + (Math.random() - 0.42) * (play.spread || 4);
       yardsGained = Math.round(raw);
-      if (Math.random() < 0.08 * lookMatch) yardsGained += Math.round(6 + Math.random() * 10); // broken tackle!
+      if (Math.random() < 0.08 * lookMatch) yardsGained += Math.round(6 + Math.random() * 10);
       wentOOB = Math.random() < ((play.oob || 0.1) + (s.sidelineFocus ? 0.15 : 0));
       text = `${runner} rushes on ${play.name} for ${yardsGained >= 0 ? "+" : ""}${yardsGained} yds${wentOOB ? " (out of bounds)" : ""}.`;
     }
   } else {
-    // Pass / RPO / Trick pass resolution
     const rec = s.scenario.receivers[s.selectedRecIdx] || s.scenario.receivers[0];
     const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
     const routeList = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
@@ -689,7 +661,6 @@ function callOffensePlay(playId) {
     }
   }
 
-  // Apply outcome
   if (isTurnover) {
     s.clockRunning = false;
     s.possession = "opp";
@@ -698,9 +669,9 @@ function callOffensePlay(playId) {
     s.toGo = 10;
     s.currentWP = estimateWinProb(s);
     logSnap(s, { callName: play.name, ...grading, wpBefore, wpAfter: s.currentWP, text });
-    if (typeof animateFieldPlay === "function") animateFieldPlay({ type: "turnover", startYd, endYd: Math.min(99, startYd + 8) });
+    animateFieldPlay({ type: "turnover", startYd, endYd: Math.min(99, startYd + 8) });
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
@@ -712,20 +683,19 @@ function callOffensePlay(playId) {
     s.userScore += 6;
     s.clockRunning = false;
     const tdText = `TOUCHDOWN ${s.scenario.userTeam}! ${text}`;
-    if (typeof animateFieldPlay === "function") animateFieldPlay({ type: "td", startYd, endYd: 100 });
+    animateFieldPlay({ type: "td", startYd, endYd: 100 });
 
-    // Walk-off TD in OT or at 0:00 if already ahead!
     if ((s.inOT && s.userScore > s.oppScore && s.otPossessions >= 1) || (s.clock === 0 && s.userScore > s.oppScore)) {
       s.currentWP = 1;
       logSnap(s, { callName: play.name, ...grading, wpBefore, wpAfter: 1, text: tdText + " WALK-OFF!" });
-      if (typeof finishDrive === "function") finishDrive(true);
+      finishDrive(true);
       return;
     }
 
     s.awaitingPAT = true;
     s.currentWP = estimateWinProb(s);
     logSnap(s, { callName: play.name, ...grading, wpBefore, wpAfter: s.currentWP, text: tdText });
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
@@ -740,7 +710,6 @@ function callOffensePlay(playId) {
     s.toGo = Math.max(1, s.toGo - yardsGained);
   }
 
-  // Clock state after play (NFL rules: stops on incomplete, OOB in last 5 min of Q4, or 2-min warning)
   const incompletion = play.cat !== "run" && play.id !== "jet_sweep" && play.id !== "fake_kick" && !isComplete && yardsGained === 0;
   if (incompletion || hitTwoMin || (wentOOB && s.clock <= s.rules.oobStopsClockUnder)) {
     s.clockRunning = false;
@@ -749,7 +718,6 @@ function callOffensePlay(playId) {
   }
   if (hitTwoMin) text += " (Two-Minute Warning)";
 
-  // Turnover on downs
   if (s.down > 4) {
     s.possession = "opp";
     s.yardLine = 100 - s.yardLine;
@@ -763,10 +731,10 @@ function callOffensePlay(playId) {
 
   s.currentWP = estimateWinProb(s);
   logSnap(s, { callName: play.name, ...grading, wpBefore, wpAfter: s.currentWP, text });
-  if (typeof animateFieldPlay === "function") animateFieldPlay({ type: play.cat, startYd, endYd: s.yardLine });
+  animateFieldPlay({ type: play.cat, startYd, endYd: newYd });
 
   checkEndOrTurnover(s);
-  if (typeof renderGame === "function") renderGame();
+  renderGame();
 }
 
 // -------------------- PAT / 2-POINT CONVERSION --------------------
@@ -791,19 +759,18 @@ function resolvePAT(choice) {
     if (Math.random() < prob) {
       s.userScore += 2;
       text = `2-Point Conversion (${choice === "2pt_pass" ? "Pass" : "Run"}) is GOOD!`;
+    } else if (s.rules.defCanReturn2Pt && Math.random() < 0.03) {
+      s.oppScore += 2;
+      text = `2-Point Try INTERCEPTED & returned for 2 points (${s.rules.season} rule)!`;
     } else {
-      // 2015+ rule: rare defensive 2-pt return
-      if (s.rules.defCanReturn2Pt && Math.random() < 0.03) {
-        s.oppScore += 2;
-        text = `2-Point Try INTERCEPTED & returned for 2 points (${s.rules.season} rule)!`;
-      } else {
-        text = `2-Point Conversion FAILED!`;
-      }
+      text = "2-Point Conversion FAILED!";
     }
   }
 
-  const diffBeforePAT = (s.userScore - s.oppScore);
-  const smartChoice = (choice === "pat" && Math.abs(diffBeforePAT) !== 2) || (choice !== "pat" && (diffBeforePAT === 0 || diffBeforePAT === -1 || diffBeforePAT === 2));
+  const diffAfterPAT = s.userScore - s.oppScore;
+  const smartChoice = (choice === "pat" && Math.abs(diffAfterPAT) !== 2) ||
+    (choice !== "pat" && (diffAfterPAT === 0 || diffAfterPAT === -1 || diffAfterPAT === 2));
+
   const grading = {
     grade: smartChoice ? "Optimal" : "Solid",
     symbol: smartChoice ? "✓" : "≈",
@@ -813,11 +780,10 @@ function resolvePAT(choice) {
   };
 
   handlePostScore(s, "TD", text, grading, wpBefore);
-  if (typeof renderGame === "function") renderGame();
+  renderGame();
 }
 
 function handlePostScore(s, scoreType, text, grading, wpBefore) {
-  // Check if game ended on 0:00
   if (s.clock <= 0) {
     s.currentWP = estimateWinProb(s);
     logSnap(s, { callName: scoreType, ...grading, wpBefore, wpAfter: s.currentWP, text });
@@ -825,7 +791,6 @@ function handlePostScore(s, scoreType, text, grading, wpBefore) {
     return;
   }
 
-  // Era-specific Kickoff to opponent!
   const ko = s.rules.simulateKickoff();
   s.possession = "opp";
   s.yardLine = ko.spot;
@@ -851,11 +816,9 @@ function callDefensePlay(defId) {
   const def = DEFENSE_PLAYS.find((d) => d.id === defId) || DEFENSE_PLAYS[0];
   const wpBefore = s.currentWP;
 
-  // Opponent AI decides run, pass, kneel, or FG
   const oppDiff = s.oppScore - s.userScore;
   const fgDist = 100 - s.yardLine + 17;
 
-  // Opponent kneels if ahead & user has no timeouts
   if (oppDiff > 0 && s.userTO === 0 && s.clock <= 110) {
     s.clock = Math.max(0, s.clock - Math.min(s.clock, 38));
     s.down += 1;
@@ -871,11 +834,10 @@ function callDefensePlay(defId) {
       text: `${s.scenario.oppTeam} kneels to drain the clock (${formatClock(s.clock)}).`
     });
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
-  // Opponent kicks FG on 4th down or with < 8 sec left if in range and trailing/tied
   if ((s.down === 4 || s.clock <= 8) && fgDist <= 54 && oppDiff <= 0 && oppDiff >= -3) {
     const made = Math.random() < fgMakeProbability(fgDist, 54);
     s.clock = Math.max(0, s.clock - 5);
@@ -916,11 +878,10 @@ function callDefensePlay(defId) {
       });
     }
     checkEndOrTurnover(s);
-    if (typeof renderGame === "function") renderGame();
+    renderGame();
     return;
   }
 
-  // Opponent scrimmage play
   const oppWantsPass = oppDiff < 0 || (s.down >= 3 && s.toGo >= 5) || s.clock < 60;
   let yds = 0;
   let turnover = false;
@@ -989,7 +950,8 @@ function callDefensePlay(defId) {
   }
 
   s.currentWP = estimateWinProb(s);
-  const goodDef = (oppWantsPass && (def.look === "Prevent" || def.look === "Soft Shell" || def.look === "Nickel" || def.look === "Blitz")) || (!oppWantsPass && (def.look === "Loaded Box" || def.look === "Base"));
+  const goodDef = (oppWantsPass && (def.look === "Prevent" || def.look === "Soft Shell" || def.look === "Nickel" || def.look === "Blitz")) ||
+    (!oppWantsPass && (def.look === "Loaded Box" || def.look === "Base"));
   logSnap(s, {
     callName: `DEF: ${def.name}`,
     grade: goodDef ? "Optimal" : "Solid",
@@ -1004,7 +966,7 @@ function callDefensePlay(defId) {
   });
 
   checkEndOrTurnover(s);
-  if (typeof renderGame === "function") renderGame();
+  renderGame();
 }
 
 function simRestOfDefenseDrive() {
@@ -1023,11 +985,10 @@ function checkEndOrTurnover(s) {
 
   if (s.clock <= 0) {
     if (s.userScore > s.oppScore) {
-      if (typeof finishDrive === "function") finishDrive(true);
+      finishDrive(true);
     } else if (s.userScore < s.oppScore) {
-      if (typeof finishDrive === "function") finishDrive(false);
+      finishDrive(false);
     } else {
-      // TIED AT 0:00 — RESOLVE USING EXACT HISTORICAL ERA OVERTIME RULES!
       resolveEraOvertime(s);
     }
   }
@@ -1039,15 +1000,12 @@ function resolveEraOvertime(s) {
   let otSummary = "";
 
   if (s.rules.otBothPossess) {
-    // 2022+ Playoffs / 2025+ All Games: Both teams possess
     userWonOT = Math.random() < 0.52;
     otSummary = `OT (${s.rules.season} rule — both teams possess): ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} wins in overtime!`;
   } else if (s.rules.otModified) {
-    // 2012-2024: Opening TD wins
     userWonOT = wonToss ? Math.random() < 0.57 : Math.random() < 0.43;
     otSummary = `OT (${s.rules.season} Modified Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} prevailed!`;
   } else {
-    // 2001-2011: True Sudden Death (first score wins!)
     userWonOT = wonToss ? Math.random() < 0.62 : Math.random() < 0.38;
     otSummary = `OT (${s.rules.season} Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} hit the walk-off score!`;
   }
@@ -1067,35 +1025,10 @@ function resolveEraOvertime(s) {
     text: otSummary
   });
 
-  if (typeof finishDrive === "function") finishDrive(userWonOT);
+  finishDrive(userWonOT);
 }
 
-// -------------------- HELPERS --------------------
-function logSnap(s, entry) {
-  s.snaps.push(entry);
-}
-
-function formatClock(sec) {
-  const clamped = Math.max(0, Math.floor(sec));
-  const m = Math.floor(clamped / 60);
-  const sc = clamped % 60;
-  return `${m}:${sc < 10 ? "0" : ""}${sc}`;
-}
-
-function formatSpot(yd, offTeam, defTeam) {
-  if (yd === 50) return "50";
-  if (yd < 50) return `${offTeam} ${yd}`;
-  return `${defTeam} ${100 - yd}`;
-}
-
-// === END OF PART A (Paste Part B directly below this line) ===
-/* ==========================================================================
-   TWO-MINUTE DRILL (2001–2026) — app.js (PART B: CANVAS, MODES & UI)
-   ========================================================================== */
-
-const $ = (id) => document.getElementById(id);
-
-// -------------------- DAILY SEED & WEEK HELPERS --------------------
+// -------------------- DAILY SEED & NAVIGATION --------------------
 function getTodayKey(offsetDays = 0) {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
@@ -1106,7 +1039,6 @@ function getTodayKey(offsetDays = 0) {
 }
 
 function getDailyScenario(dateKey = getTodayKey()) {
-  // Deterministic hash from YYYY-MM-DD so everyone gets the same Daily Drive
   let hash = 0;
   for (let i = 0; i < dateKey.length; i++) {
     hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
@@ -1126,7 +1058,6 @@ function getDoubleHeaderSecondScenario(firstId) {
   return pool[hash % pool.length];
 }
 
-// -------------------- NAVIGATION & VIEW ROUTING --------------------
 function switchView(viewName) {
   document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
@@ -1168,7 +1099,6 @@ function renderHome() {
     ? `Replay Today's Drive (Best: ${doneToday.score}/100)`
     : "Play Today's NFL Drive";
 
-  // Week Strip (last 7 days)
   const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   let stripHtml = "";
   for (let offset = -6; offset <= 0; offset++) {
@@ -1185,7 +1115,6 @@ function renderHome() {
   }
   $("home-week-strip").innerHTML = stripHtml;
 
-  // Mode card stats
   $("home-survivor-best").textContent = `Best streak: ${playerStats.survivorBest}`;
   $("home-boss-record").textContent = `Record: ${playerStats.bossWins}-${playerStats.bossLosses}`;
   $("home-archive-count").textContent = `${window.SCENARIOS.length} Real Scenarios (2001–2025)`;
@@ -1209,15 +1138,18 @@ function startSurvivor(currentRun = 0) {
 }
 
 function startBoss() {
-  // Pick a high-leverage trailing scenario for The Ghost
   const pool = window.SCENARIOS.filter((s) => s.type === "comeback" || s.type === "tied");
   const sc = pool[Math.floor(Math.random() * pool.length)];
   launchScenario(sc, "boss");
 }
 
 function launchScenario(scenario, mode = "practice", extra = {}) {
-  gameState = createGameState(scenario, mode, extra);
+  if (animResetTimer) {
+    clearTimeout(animResetTimer);
+    animResetTimer = null;
+  }
   lastFieldAnim = null;
+  gameState = createGameState(scenario, mode, extra);
   $("play-result-banner").classList.add("hidden");
   $("era-rules-drawer").classList.add("hidden");
   switchView("game");
@@ -1229,7 +1161,6 @@ function renderGame() {
   const s = gameState;
   if (!s) return;
 
-  // 1. Era Rules Banner & Drawer
   $("era-banner-year").textContent = `${s.rules.season} NFL Rulebook`;
   $("era-banner-summary").textContent = s.rules.summaryLine;
   $("era-rules-drawer").innerHTML = `
@@ -1241,7 +1172,6 @@ function renderGame() {
     <div class="rule-pill-box"><span>Def 2-Pt Return</span><strong>${s.rules.defCanReturn2Pt ? "Legal (2 pts)" : "Dead ball (pre-2015)"}</strong></div>
   `;
 
-  // 2. Scorebug
   $("sb-away-abbr").textContent = s.scenario.userTeam;
   $("sb-away-score").textContent = s.userScore;
   $("sb-away-tos").innerHTML = renderTimeoutDots(s.userTO);
@@ -1260,7 +1190,6 @@ function renderGame() {
     ? `PAT / 2-PT TRY · ${s.scenario.userTeam}`
     : `${ordinal(s.down)} & ${toGoLabel} · ${formatSpot(s.yardLine, offTeam, defTeam)}`;
 
-  // 3. Win Probability & Live Grade
   const wpPct = Math.round(s.currentWP * 100);
   $("wp-val").textContent = `${wpPct}%`;
   $("wp-fill").style.width = `${wpPct}%`;
@@ -1285,7 +1214,6 @@ function renderGame() {
   $("game-mode-badge").textContent = modeLabels[s.mode] || "Practice";
   $("drive-score-live").textContent = s.snaps.length ? `${computeDriveScore(s)}/100` : "—";
 
-  // 4. Pre-Snap Intel Bar
   $("def-look-badge").textContent = s.possession === "user"
     ? (s.mode === "boss" && s.ghost.adaptationNote ? `${s.defLook} 👻` : s.defLook)
     : `${s.scenario.oppTeam} Offense`;
@@ -1294,7 +1222,6 @@ function renderGame() {
     : `QB: ${s.scenario.qb} · ${s.clockRunning ? "Clock Running" : "Clock Stopped"}`;
   $("scenario-title-mini").textContent = `${s.scenario.gameLabel} (${s.scenario.season})`;
 
-  // 5. Latest Play Overlay Banner
   if (lastSnap) {
     const banner = $("play-result-banner");
     banner.classList.remove("hidden");
@@ -1307,7 +1234,6 @@ function renderGame() {
       : lastSnap.callName;
   }
 
-  // 6. Toggle Offense / Defense / PAT Consoles
   const isPAT = s.awaitingPAT;
   const isDef = !isPAT && s.possession === "opp";
   const isOff = !isPAT && s.possession === "user";
@@ -1323,7 +1249,6 @@ function renderGame() {
   if (isDef) renderDefenseConsole(s);
   if (isPAT) renderPATConsole(s);
 
-  // 7. Play-by-Play Log
   $("log-play-count").textContent = `${s.snaps.length} snap${s.snaps.length === 1 ? "" : "s"}`;
   $("play-log-list").innerHTML = s.snaps.slice().reverse().map((sn) => `
     <div class="log-item">
@@ -1335,12 +1260,10 @@ function renderGame() {
     </div>
   `).join("") || `<div class="muted">Select a play to begin the drive.</div>`;
 
-  // 8. Draw Field Canvas
   drawField(s);
 }
 
 function renderOffenseConsole(s) {
-  // Tempo chips
   document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tempo === s.tempo);
   });
@@ -1348,12 +1271,10 @@ function renderOffenseConsole(s) {
   $("btn-timeout").textContent = `Timeout (${s.userTO})`;
   $("btn-spike").disabled = !s.clockRunning || s.down >= 4;
 
-  // Category tabs
   document.querySelectorAll(".cat-tab").forEach((tab) => {
     tab.classList.toggle("active", tab.dataset.cat === s.activeCat);
   });
 
-  // Receiver route customizer
   $("btn-pa-toggle").textContent = `Play Action: ${s.playAction ? "ON" : "OFF"}`;
   $("btn-oob-toggle").textContent = `Sideline Focus: ${s.sidelineFocus ? "ON" : "OFF"}`;
 
@@ -1373,7 +1294,6 @@ function renderOffenseConsole(s) {
     `;
   }).join("");
 
-  // Plays grid
   const plays = OFFENSE_PLAYS.filter((p) => p.cat === s.activeCat);
   const fgDist = 100 - s.yardLine + 17;
   $("plays-grid").innerHTML = plays.map((p) => {
@@ -1410,18 +1330,281 @@ function renderPATConsole(s) {
   $("btn-kick-pat").textContent = `Kick ${s.rules.patKickYards}-Yd PAT`;
 }
 
-// -------------------- ANIMATED FIELD CANVAS --------------------
+// -------------------- ANIMATED FIELD CANVAS (11-on-11 + ROUTES) --------------------
 let lastFieldAnim = null;
+let animResetTimer = null;
 
 function animateFieldPlay(anim) {
+  if (animResetTimer) {
+    clearTimeout(animResetTimer);
+    animResetTimer = null;
+  }
   lastFieldAnim = { ...anim, progress: 0 };
+
   const step = () => {
     if (!lastFieldAnim || !gameState) return;
-    lastFieldAnim.progress = Math.min(1, lastFieldAnim.progress + 0.08);
+    lastFieldAnim.progress = Math.min(1, lastFieldAnim.progress + 0.032);
     drawField(gameState);
-    if (lastFieldAnim.progress < 1) requestAnimationFrame(step);
+
+    if (lastFieldAnim.progress < 1) {
+      requestAnimationFrame(step);
+    } else {
+      animResetTimer = setTimeout(() => {
+        lastFieldAnim = null;
+        if (gameState) drawField(gameState);
+      }, 650);
+    }
   };
   requestAnimationFrame(step);
+}
+
+function getRouteWaypoints(sx, sy, routeName, dir, yardPx, H) {
+  const clampY = (y) => Math.max(24, Math.min(H - 24, y));
+  const midY = H / 2;
+  const inSign = sy < midY ? 1 : -1;
+  const outSign = -inSign;
+  const dy = (yards) => yards * 5.2;
+  const dx = (yards) => yards * yardPx * dir;
+
+  switch (routeName) {
+    case "Slant":
+      return [[sx, sy], [sx + dx(4), sy], [sx + dx(11), clampY(sy + inSign * dy(10))]];
+    case "Hitch":
+      return [[sx, sy], [sx + dx(8), sy], [sx + dx(6.5), clampY(sy + inSign * dy(1.5))]];
+    case "Out":
+      return [[sx, sy], [sx + dx(9), sy], [sx + dx(10), clampY(sy + outSign * dy(11))]];
+    case "Dig":
+      return [[sx, sy], [sx + dx(12), sy], [sx + dx(13), clampY(sy + inSign * dy(14))]];
+    case "Corner":
+      return [[sx, sy], [sx + dx(10), sy], [sx + dx(20), clampY(sy + outSign * dy(13))]];
+    case "Post":
+      return [[sx, sy], [sx + dx(11), sy], [sx + dx(22), clampY(sy + inSign * dy(12))]];
+    case "Go":
+      return [[sx, sy], [sx + dx(26), clampY(sy + outSign * dy(2))]];
+    case "Seam":
+      return [[sx, sy], [sx + dx(6), clampY(sy + inSign * dy(2))], [sx + dx(21), clampY(sy + inSign * dy(3))]];
+    case "Crosser":
+      return [[sx, sy], [sx + dx(5), sy], [sx + dx(14), clampY(midY + inSign * dy(8))]];
+    case "Flat":
+      return [[sx, sy], [sx + dx(2), clampY(sy + outSign * dy(8))], [sx + dx(6), clampY(sy + outSign * dy(11))]];
+    case "Screen":
+      return [[sx, sy], [sx - dx(2), clampY(sy + outSign * dy(5))], [sx + dx(5), clampY(sy + outSign * dy(7))]];
+    case "Angle":
+      return [[sx, sy], [sx + dx(3), clampY(sy + outSign * dy(6))], [sx + dx(9), clampY(sy + inSign * dy(6))]];
+    case "Wheel":
+      return [[sx, sy], [sx + dx(2), clampY(sy + outSign * dy(10))], [sx + dx(18), clampY(sy + outSign * dy(11))]];
+    default:
+      return [[sx, sy], [sx + dx(10), sy]];
+  }
+}
+
+function pointAlongPath(pts, t) {
+  if (!pts.length) return [0, 0];
+  if (t <= 0) return pts[0];
+  if (t >= 1) return pts[pts.length - 1];
+
+  let total = 0;
+  const segs = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    segs.push(len);
+    total += len;
+  }
+  if (total === 0) return pts[0];
+
+  let target = t * total;
+  for (let i = 0; i < segs.length; i++) {
+    if (target <= segs[i] || i === segs.length - 1) {
+      const ratio = segs[i] ? target / segs[i] : 0;
+      return [
+        pts[i][0] + (pts[i + 1][0] - pts[i][0]) * ratio,
+        pts[i][1] + (pts[i + 1][1] - pts[i][1]) * ratio
+      ];
+    }
+    target -= segs[i];
+  }
+  return pts[pts.length - 1];
+}
+
+function drawRouteArrow(ctx, pts, color, width, dashed) {
+  if (pts.length < 2) return;
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.fillStyle = color;
+  ctx.lineWidth = width;
+  if (dashed) ctx.setLineDash([5, 4]);
+
+  ctx.beginPath();
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  const p1 = pts[pts.length - 2];
+  const p2 = pts[pts.length - 1];
+  const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
+  const head = 7;
+  ctx.beginPath();
+  ctx.moveTo(p2[0], p2[1]);
+  ctx.lineTo(p2[0] - head * Math.cos(ang - 0.45), p2[1] - head * Math.sin(ang - 0.45));
+  ctx.lineTo(p2[0] - head * Math.cos(ang + 0.45), p2[1] - head * Math.sin(ang + 0.45));
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function buildOffenseFormation(s, losYd, dir, xForYd, H) {
+  const midY = H / 2;
+  const players = [];
+
+  [-26, -13, 0, 13, 26].forEach((offsetY, i) => {
+    players.push({
+      role: "OL",
+      x: xForYd(losYd - (i === 2 ? 0.9 : 1.3) * dir),
+      y: midY + offsetY
+    });
+  });
+
+  players.push({
+    role: "QB",
+    x: xForYd(losYd - 4.8 * dir),
+    y: midY
+  });
+
+  const slotAnchors = [
+    { ydOff: 1.1, y: H * 0.14 },
+    { ydOff: 1.1, y: H * 0.86 },
+    { ydOff: 1.9, y: H * 0.30 },
+    { ydOff: 5.4, y: H * 0.59 },
+    { ydOff: 1.4, y: H * 0.68 }
+  ];
+
+  const recs = s.scenario.receivers || [];
+  let usedTE = false;
+  let usedRB = false;
+
+  recs.forEach((rec, idx) => {
+    let anchor = slotAnchors[idx];
+    if (rec.pos === "RB" && !usedRB) {
+      anchor = slotAnchors[3];
+      usedRB = true;
+    } else if (rec.pos === "TE" && !usedTE) {
+      anchor = slotAnchors[4];
+      usedTE = true;
+    }
+    const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
+    const routeList = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+    const routeObj = routeList[s.recRouteOverrides[idx] || 0] || routeList[0];
+
+    players.push({
+      role: "REC",
+      recIdx: idx,
+      label: rec.pos,
+      routeName: routeObj.name,
+      isSelected: idx === s.selectedRecIdx,
+      x: xForYd(losYd - anchor.ydOff * dir),
+      y: anchor.y
+    });
+  });
+
+  const extraAnchor = usedRB ? slotAnchors[4] : slotAnchors[3];
+  players.push({
+    role: "EXTRA",
+    x: xForYd(losYd - extraAnchor.ydOff * dir),
+    y: extraAnchor.y
+  });
+
+  return players;
+}
+
+function buildDefenseFormation(look, losYd, dir, xForYd, H) {
+  const clampYd = (yd) => Math.max(-6, Math.min(106, yd));
+  const mk = (depthYds, yFrac, role = "DEF", blitz = false) => ({
+    role,
+    blitz,
+    x: xForYd(clampYd(losYd + depthYds * dir)),
+    y: H * yFrac
+  });
+
+  switch (look) {
+    case "Blitz":
+      return [
+        mk(1.2, 0.40, "DL"), mk(1.2, 0.47, "DL"), mk(1.2, 0.53, "DL"), mk(1.2, 0.60, "DL"),
+        mk(2.4, 0.31, "LB", true), mk(4.2, 0.50, "LB"), mk(2.4, 0.69, "LB", true),
+        mk(5.0, 0.14, "CB"), mk(5.0, 0.86, "CB"),
+        mk(11.5, 0.36, "S"), mk(11.5, 0.64, "S")
+      ];
+    case "Zero Blitz":
+      return [
+        mk(1.2, 0.38, "DL"), mk(1.2, 0.46, "DL"), mk(1.2, 0.54, "DL"), mk(1.2, 0.62, "DL"),
+        mk(1.8, 0.28, "LB", true), mk(1.8, 0.72, "LB", true), mk(3.0, 0.50, "LB", true),
+        mk(3.2, 0.14, "CB"), mk(3.2, 0.86, "CB"),
+        mk(4.2, 0.32, "S"), mk(4.2, 0.66, "S")
+      ];
+    case "Loaded Box":
+      return [
+        mk(1.2, 0.38, "DL"), mk(1.2, 0.46, "DL"), mk(1.2, 0.54, "DL"), mk(1.2, 0.62, "DL"),
+        mk(3.6, 0.34, "LB"), mk(3.8, 0.50, "LB"), mk(3.6, 0.66, "LB"),
+        mk(5.0, 0.60, "S"),
+        mk(4.5, 0.14, "CB"), mk(4.5, 0.86, "CB"),
+        mk(13.5, 0.50, "S")
+      ];
+    case "Nickel":
+      return [
+        mk(1.2, 0.40, "DL"), mk(1.2, 0.47, "DL"), mk(1.2, 0.53, "DL"), mk(1.2, 0.60, "DL"),
+        mk(4.5, 0.42, "LB"), mk(4.5, 0.58, "LB"),
+        mk(5.5, 0.14, "CB"), mk(4.5, 0.30, "CB"), mk(5.5, 0.86, "CB"),
+        mk(12.5, 0.34, "S"), mk(12.5, 0.66, "S")
+      ];
+    case "Soft Shell":
+      return [
+        mk(1.2, 0.41, "DL"), mk(1.2, 0.47, "DL"), mk(1.2, 0.53, "DL"), mk(1.2, 0.59, "DL"),
+        mk(6.0, 0.40, "LB"), mk(6.0, 0.60, "LB"),
+        mk(9.0, 0.14, "CB"), mk(9.0, 0.86, "CB"),
+        mk(14.5, 0.30, "S"), mk(15.5, 0.50, "S"), mk(14.5, 0.70, "S")
+      ];
+    case "Prevent":
+      return [
+        mk(1.2, 0.44, "DL"), mk(1.2, 0.50, "DL"), mk(1.2, 0.56, "DL"),
+        mk(8.5, 0.36, "LB"), mk(8.5, 0.64, "LB"),
+        mk(13.0, 0.13, "CB"), mk(13.0, 0.87, "CB"), mk(14.0, 0.50, "CB"),
+        mk(21.0, 0.22, "S"), mk(23.0, 0.50, "S"), mk(21.0, 0.78, "S")
+      ];
+    case "Goal Line":
+      return [
+        mk(1.0, 0.34, "DL"), mk(1.0, 0.41, "DL"), mk(1.0, 0.47, "DL"),
+        mk(1.0, 0.53, "DL"), mk(1.0, 0.59, "DL"), mk(1.0, 0.66, "DL"),
+        mk(2.8, 0.38, "LB"), mk(2.8, 0.50, "LB"), mk(2.8, 0.62, "LB"),
+        mk(2.2, 0.15, "CB"), mk(2.2, 0.85, "CB")
+      ];
+    default:
+      return [
+        mk(1.2, 0.39, "DL"), mk(1.2, 0.46, "DL"), mk(1.2, 0.54, "DL"), mk(1.2, 0.61, "DL"),
+        mk(4.2, 0.33, "LB"), mk(4.5, 0.50, "LB"), mk(4.2, 0.67, "LB"),
+        mk(6.0, 0.14, "CB"), mk(6.0, 0.86, "CB"),
+        mk(12.5, 0.35, "S"), mk(12.5, 0.65, "S")
+      ];
+  }
+}
+
+function drawPlayerDot(ctx, x, y, fill, stroke, radius = 6.5, label = "") {
+  ctx.save();
+  ctx.fillStyle = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  if (label) {
+    ctx.fillStyle = "#ffffff";
+    ctx.font = "800 8px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x, y + 0.5);
+  }
+  ctx.restore();
 }
 
 function drawField(s) {
@@ -1431,7 +1614,6 @@ function drawField(s) {
   const W = canvas.width;
   const H = canvas.height;
 
-  // Field geometry: 10-yd end zones + 100-yd playing field = 120 yards total
   const ezW = W / 12;
   const yardPx = (W - 2 * ezW) / 100;
   const xForYd = (yd) => ezW + yd * yardPx;
@@ -1469,7 +1651,7 @@ function drawField(s) {
   ctx.restore();
 
   // 3. Yard lines & numbers
-  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.strokeStyle = "rgba(255,255,255,0.32)";
   ctx.lineWidth = 1.5;
   for (let yd = 0; yd <= 100; yd += 5) {
     const x = xForYd(yd);
@@ -1480,27 +1662,35 @@ function drawField(s) {
 
     if (yd > 0 && yd < 100 && yd % 10 === 0) {
       const label = yd <= 50 ? yd : 100 - yd;
-      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.fillStyle = "rgba(255,255,255,0.48)";
       ctx.font = "700 14px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(String(label), x, 22);
-      ctx.fillText(String(label), x, H - 12);
+      ctx.fillText(String(label), x, 20);
+      ctx.fillText(String(label), x, H - 10);
     }
   }
 
-  // 4. Era Touchback marker (subtle gold tick)
+  // 4. Era Touchback marker
   const tbX = xForYd(s.rules.touchbackSpot);
-  ctx.strokeStyle = "rgba(234, 179, 8, 0.55)";
+  ctx.strokeStyle = "rgba(234, 179, 8, 0.5)";
   ctx.setLineDash([4, 4]);
   ctx.beginPath();
-  ctx.moveTo(tbX, 32);
-  ctx.lineTo(tbX, H - 32);
+  ctx.moveTo(tbX, 28);
+  ctx.lineTo(tbX, H - 28);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // 5. Line of Scrimmage (blue) & First Down Line (yellow)
-  const losYd = s.possession === "user" ? s.yardLine : 100 - s.yardLine;
-  const fdYd = s.possession === "user"
+  // 5. LOS & First Down lines
+  const isAnim = Boolean(lastFieldAnim);
+  const animT = isAnim ? lastFieldAnim.progress : 0;
+  const userHasBall = s.possession === "user";
+  const dir = userHasBall ? 1 : -1;
+
+  const losYd = isAnim
+    ? lastFieldAnim.startYd
+    : (userHasBall ? s.yardLine : 100 - s.yardLine);
+
+  const fdYd = userHasBall
     ? Math.min(100, s.yardLine + s.toGo)
     : Math.max(0, 100 - (s.yardLine + s.toGo));
 
@@ -1523,41 +1713,127 @@ function drawField(s) {
     ctx.stroke();
   }
 
-  // 6. Animated Ball / Route Arc
-  if (lastFieldAnim) {
-    const a = lastFieldAnim;
-    const sx = xForYd(a.startYd);
-    const ex = xForYd(a.endYd);
-    const cx = sx + (ex - sx) * a.progress;
-    const arcLift = (a.type === "pass" || a.type === "rpo" || a.type === "fg" || a.type === "punt")
-      ? Math.sin(a.progress * Math.PI) * 58
-      : Math.sin(a.progress * Math.PI) * 10;
-    const cy = H / 2 - arcLift;
+  // 6. 11-on-11 formations
+  const offPlayers = buildOffenseFormation(s, losYd, dir, xForYd, H);
+  const defPlayers = buildDefenseFormation(s.defLook, losYd, dir, xForYd, H);
+  const offFill = userHasBall ? "#2563eb" : "#dc2626";
+  const defFill = userHasBall ? "#dc2626" : "#2563eb";
+  const showRoutes = userHasBall && !s.awaitingPAT && (s.activeCat === "pass" || s.activeCat === "rpo");
 
+  // 7. Receiver route lines
+  const routePaths = new Map();
+  offPlayers.forEach((p) => {
+    if (p.role !== "REC") return;
+    const pts = getRouteWaypoints(p.x, p.y, p.routeName, dir, yardPx, H);
+    routePaths.set(p.recIdx, pts);
+
+    if (showRoutes || (isAnim && (lastFieldAnim.type === "pass" || lastFieldAnim.type === "rpo" || lastFieldAnim.type === "td"))) {
+      const color = p.isSelected ? "#4ade80" : "rgba(255,255,255,0.42)";
+      const width = p.isSelected ? 2.8 : 1.5;
+      drawRouteArrow(ctx, pts, color, width, !isAnim);
+    }
+  });
+
+  // 8. Offensive 11 dots
+  let qbPos = [losX - 4.8 * yardPx * dir, H / 2];
+  offPlayers.forEach((p) => {
+    let px = p.x;
+    let py = p.y;
+
+    if (p.role === "QB") {
+      if (isAnim) px -= 1.8 * yardPx * dir * Math.min(1, animT * 2);
+      qbPos = [px, py];
+    } else if (isAnim && p.role === "REC" && routePaths.has(p.recIdx)) {
+      const moved = pointAlongPath(routePaths.get(p.recIdx), Math.min(1, animT * 1.1));
+      px = moved[0];
+      py = moved[1];
+    } else if (isAnim && p.role === "OL") {
+      px -= 0.7 * yardPx * dir * Math.min(1, animT * 2);
+    }
+
+    const isTarget = userHasBall && p.role === "REC" && p.isSelected;
+    drawPlayerDot(
+      ctx,
+      px,
+      py,
+      isTarget ? "#16a34a" : offFill,
+      isTarget ? "#fef08a" : "#ffffff",
+      p.role === "QB" ? 7 : 6,
+      p.role === "QB" ? "Q" : (isTarget ? "★" : "")
+    );
+  });
+
+  // 9. Defensive 11 dots
+  defPlayers.forEach((d) => {
+    let dx = d.x;
+    let dy = d.y;
+
+    if (isAnim) {
+      if (d.role === "DL" || d.blitz) {
+        const rushT = Math.min(1, animT * 0.9);
+        dx = d.x + (qbPos[0] - d.x) * rushT * 0.45;
+        dy = d.y + (qbPos[1] - d.y) * rushT * 0.35;
+      } else if (d.role === "CB" || d.role === "S") {
+        dx = d.x + 5.5 * yardPx * dir * animT;
+      } else {
+        dx = d.x + 2.5 * yardPx * dir * animT;
+      }
+    } else if (d.blitz && userHasBall) {
+      ctx.save();
+      ctx.strokeStyle = "rgba(248, 113, 113, 0.55)";
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y);
+      ctx.lineTo(d.x - 3 * yardPx * dir, d.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    drawPlayerDot(ctx, dx, dy, defFill, "#0f172a", 6, d.blitz ? "!" : "");
+  });
+
+  // 10. Ball / Play Arc
+  if (isAnim) {
+    const a = lastFieldAnim;
+    const isAerial = a.type === "pass" || a.type === "rpo" || a.type === "fg" || a.type === "punt" || a.type === "td";
+    const sx = isAerial ? qbPos[0] : xForYd(a.startYd);
+    const sy = isAerial ? qbPos[1] : H / 2;
+    const ex = xForYd(a.endYd);
+    const ey = H / 2;
+
+    const cx = sx + (ex - sx) * animT;
+    const arcLift = isAerial ? Math.sin(animT * Math.PI) * 56 : Math.sin(animT * Math.PI) * 12;
+    const cy = sy + (ey - sy) * animT - arcLift;
+
+    ctx.save();
     ctx.strokeStyle = a.type === "turnover" ? "#ef4444" : "#facc15";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    ctx.moveTo(sx, H / 2);
-    ctx.quadraticCurveTo((sx + ex) / 2, H / 2 - (a.type === "run" ? 15 : 70), cx, cy);
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo((sx + ex) / 2, (sy + ey) / 2 - (isAerial ? 68 : 16), cx, cy);
     ctx.stroke();
+    ctx.restore();
 
-    // Football icon
+    ctx.save();
     ctx.fillStyle = "#92400e";
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, 9, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy, 8.5, 5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
   } else {
-    // Static football at LOS
+    ctx.save();
     ctx.fillStyle = "#92400e";
     ctx.strokeStyle = "#ffffff";
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(losX, H / 2, 8, 5, 0, 0, Math.PI * 2);
+    ctx.ellipse(losX, H / 2, 7.5, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+    ctx.restore();
   }
 }
 
@@ -1593,14 +1869,12 @@ function finishDrive(won) {
   const coachMatch = matchCoachStyle(s);
   const emojiGrid = s.snaps.map((sn) => sn.emoji || "🟨").join("") || "🟩";
 
-  // Update persistent stats
   playerStats.totalDrives += 1;
   if (won) playerStats.totalWins += 1;
   if (won && !s.scenario.realCoachWon) playerStats.beatRealCoachCount += 1;
   playerStats.scores.push(finalScore);
   playerStats.coachTallies[coachMatch] = (playerStats.coachTallies[coachMatch] || 0) + 1;
 
-  // Mode-specific tracking
   const todayKey = getTodayKey();
   if (s.mode === "daily") {
     const prev = playerStats.dailyCompleted[todayKey];
@@ -1622,7 +1896,6 @@ function finishDrive(won) {
     else playerStats.bossLosses += 1;
   }
 
-  // Unlock Badges
   if (won && s.startWP <= 0.25) playerStats.badges.miracle = true;
   if (won && !s.scenario.realCoachWon) playerStats.badges.rewrite = true;
   if (finalScore >= 92) playerStats.badges.mastermind = true;
@@ -1630,7 +1903,6 @@ function finishDrive(won) {
   if (playerStats.survivorBest >= 3) playerStats.badges.survivor3 = true;
   if (s.rules.season <= 2010 && won) playerStats.badges.oldschool = true;
 
-  // Push recent history
   playerStats.history.unshift({
     date: todayKey,
     title: `${s.scenario.season} ${s.scenario.userTeam} vs ${s.scenario.oppTeam}`,
@@ -1642,7 +1914,6 @@ function finishDrive(won) {
   playerStats.history = playerStats.history.slice(0, 25);
   saveStats();
 
-  // Populate Results View
   const banner = $("res-outcome-banner");
   banner.textContent = won ? "DRIVE VICTORY" : "DRIVE FALLS SHORT";
   banner.className = `results-banner ${won ? "win" : "loss"}`;
@@ -1655,7 +1926,6 @@ function finishDrive(won) {
   $("res-emoji-grid").textContent = emojiGrid;
   $("res-history-text").textContent = s.scenario.realSummary;
 
-  // Dynamic "Continue" button based on mode
   const nextBtn = $("btn-res-next");
   if (s.mode === "doubleheader" && s.dhLeg === 1) {
     nextBtn.textContent = "Play Game 2 of Double Header →";
@@ -1671,7 +1941,6 @@ function finishDrive(won) {
     nextBtn.onclick = () => switchView("report");
   }
 
-  // Copy shareable result
   $("btn-copy-share").onclick = () => {
     const shareText = [
       `Two-Minute Drill (${s.scenario.season} Rules)`,
@@ -1768,6 +2037,23 @@ function renderReportCard() {
 }
 
 // -------------------- UTILITIES --------------------
+function logSnap(s, entry) {
+  s.snaps.push(entry);
+}
+
+function formatClock(sec) {
+  const clamped = Math.max(0, Math.floor(sec));
+  const m = Math.floor(clamped / 60);
+  const sc = clamped % 60;
+  return `${m}:${sc < 10 ? "0" : ""}${sc}`;
+}
+
+function formatSpot(yd, offTeam, defTeam) {
+  if (yd === 50) return "50";
+  if (yd < 50) return `${offTeam} ${yd}`;
+  return `${defTeam} ${100 - yd}`;
+}
+
 function renderTimeoutDots(count) {
   let html = "";
   for (let i = 0; i < 3; i++) {
@@ -1790,7 +2076,6 @@ function copyText(text, btn, doneLabel) {
 
 // -------------------- EVENT WIRING & INIT --------------------
 document.addEventListener("DOMContentLoaded", () => {
-  // Top nav
   $("nav-home").addEventListener("click", () => switchView("home"));
   document.querySelectorAll(".nav-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -1802,7 +2087,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Home CTA & Mode Cards
   $("btn-play-daily").addEventListener("click", startDaily);
   $("btn-play-doubleheader").addEventListener("click", startDoubleHeader);
   document.querySelectorAll(".mode-card").forEach((card) => {
@@ -1814,12 +2098,10 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // Era Rules drawer toggle
   $("btn-toggle-rules").addEventListener("click", () => {
     $("era-rules-drawer").classList.toggle("hidden");
   });
 
-  // Tempo & Clock buttons
   document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (!gameState) return;
@@ -1832,7 +2114,6 @@ document.addEventListener("DOMContentLoaded", () => {
   $("btn-spike").addEventListener("click", () => handleClockAction("spike"));
   $("btn-kneel").addEventListener("click", () => handleClockAction("kneel"));
 
-  // Category tabs
   document.querySelectorAll(".cat-tab").forEach((tab) => {
     tab.addEventListener("click", () => {
       if (!gameState) return;
@@ -1841,7 +2122,6 @@ document.addEventListener("DOMContentLoaded", () => {
     });
   });
 
-  // PA & Sideline toggles
   $("btn-pa-toggle").addEventListener("click", () => {
     if (!gameState) return;
     gameState.playAction = !gameState.playAction;
@@ -1853,13 +2133,11 @@ document.addEventListener("DOMContentLoaded", () => {
     renderGame();
   });
 
-  // Receiver selection & route cycling (delegated)
   $("receivers-row").addEventListener("click", (e) => {
     const card = e.target.closest(".rec-card");
     if (!card || !gameState) return;
     const idx = Number(card.dataset.rec);
     if (gameState.selectedRecIdx === idx) {
-      // Cycle route for this receiver
       const rec = gameState.scenario.receivers[idx];
       const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
       const len = (ROUTE_TREES[posGroup] || ROUTE_TREES.WR).length;
@@ -1870,7 +2148,6 @@ document.addEventListener("DOMContentLoaded", () => {
     renderGame();
   });
 
-  // Offensive & Defensive Play Grids (delegated)
   $("plays-grid").addEventListener("click", (e) => {
     const btn = e.target.closest(".play-btn");
     if (btn) callOffensePlay(btn.dataset.play);
@@ -1881,12 +2158,10 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   $("btn-sim-def-drive").addEventListener("click", simRestOfDefenseDrive);
 
-  // PAT buttons
   $("btn-kick-pat").addEventListener("click", () => resolvePAT("pat"));
   $("btn-go-2pt-pass").addEventListener("click", () => resolvePAT("2pt_pass"));
   $("btn-go-2pt-run").addEventListener("click", () => resolvePAT("2pt_run"));
 
-  // Archive filters & click
   $("filter-era").addEventListener("change", renderArchive);
   $("filter-type").addEventListener("change", renderArchive);
   $("btn-random-scenario").addEventListener("click", () => {
@@ -1900,7 +2175,6 @@ document.addEventListener("DOMContentLoaded", () => {
     if (sc) launchScenario(sc, "practice");
   });
 
-  // Report Card buttons
   $("btn-share-report").addEventListener("click", () => {
     const st = playerStats;
     const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
@@ -1915,6 +2189,5 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Initial render
   renderHome();
 });
