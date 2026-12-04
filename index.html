@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Two-Minute Drill · 25-Year Historical NFL Play-Calling Game</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <!-- Top Navigation -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand" id="nav-home">
+        <span class="brand-clock">2:00</span>
+        <span class="brand-title">Two-Minute Drill</span>
+        <span class="brand-era">2001–2026</span>
+      </div>
+      <nav class="nav-tabs" aria-label="Main navigation">
+        <button class="nav-btn active" data-view="home">Home</button>
+        <button class="nav-btn" data-view="daily">Daily</button>
+        <button class="nav-btn" data-view="survivor">Survivor</button>
+        <button class="nav-btn" data-view="boss">Boss</button>
+        <button class="nav-btn" data-view="practice">Archive</button>
+        <button class="nav-btn" data-view="report">Report Card</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ================= HOME VIEW ================= -->
+    <section id="view-home" class="view active">
+      <div class="hero-card">
+        <div class="hero-meta">
+          <span class="pill pill-accent" id="home-daily-num">Today's Drive · No. 1</span>
+          <span class="pill pill-muted" id="home-daily-type">Two-Minute Drill</span>
+          <span class="pill pill-era" id="home-daily-era">2011 Rules</span>
+        </div>
+        <h1 class="hero-title" id="home-daily-title">Loading today's drive...</h1>
+        <p class="hero-sub" id="home-daily-sub"></p>
+        <div class="hero-stats-row" id="home-daily-snapshot"></div>
+        <div class="hero-actions">
+          <button class="btn btn-primary btn-lg" id="btn-play-daily">Play Today's NFL Drive</button>
+          <button class="btn btn-secondary" id="btn-play-doubleheader">✌️ Double Header</button>
+        </div>
+      </div>
+
+      <div class="section-label">Your Week</div>
+      <div class="week-strip" id="home-week-strip"></div>
+
+      <div class="section-label">More Ways to Play</div>
+      <div class="mode-grid">
+        <div class="mode-card" data-launch="survivor">
+          <div class="mode-icon">🔥</div>
+          <div class="mode-body">
+            <h3>Survivor</h3>
+            <p>Random real fourth quarters back to back. Win to keep going; one loss ends your run.</p>
+            <span class="mode-stat" id="home-survivor-best">Best streak: 0</span>
+          </div>
+        </div>
+        <div class="mode-card" data-launch="boss">
+          <div class="mode-icon">👻</div>
+          <div class="mode-body">
+            <h3>Boss Battle: The Ghost</h3>
+            <p>An adaptive defense that reads your tendencies and counters your favorite calls.</p>
+            <span class="mode-stat" id="home-boss-record">Record: 0-0</span>
+          </div>
+        </div>
+        <div class="mode-card" data-launch="practice">
+          <div class="mode-icon">🎲</div>
+          <div class="mode-body">
+            <h3>25-Year Archive & Practice</h3>
+            <p>Replay iconic real endings from 2001 to 2025 with authentic era-specific NFL rules.</p>
+            <span class="mode-stat" id="home-archive-count">25+ Real Scenarios</span>
+          </div>
+        </div>
+        <div class="mode-card" data-launch="report">
+          <div class="mode-icon">📊</div>
+          <div class="mode-body">
+            <h3>Season Report Card</h3>
+            <p>Your GPA grade, record vs. real NFL coaches, coach style match, and achievement badges.</p>
+            <span class="mode-stat" id="home-gpa-preview">GPA: —</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= GAMEPLAY VIEW ================= -->
+    <section id="view-game" class="view">
+      <!-- Era Rules Banner -->
+      <div class="era-banner" id="game-era-banner">
+        <div class="era-banner-left">
+          <strong id="era-banner-year">2007 NFL Rulebook</strong>
+          <span id="era-banner-summary">Kickoff: 30 · TB: 20 · PAT: 20 yd · OT: Sudden Death</span>
+        </div>
+        <button class="btn-link" id="btn-toggle-rules">View Era Rules ▾</button>
+      </div>
+      <div class="era-rules-drawer hidden" id="era-rules-drawer"></div>
+
+      <!-- Scorebug -->
+      <div class="scorebug">
+        <div class="sb-team" id="sb-away">
+          <span class="sb-abbr" id="sb-away-abbr">AWY</span>
+          <span class="sb-score" id="sb-away-score">0</span>
+          <div class="sb-tos" id="sb-away-tos"></div>
+        </div>
+        <div class="sb-center">
+          <div class="sb-clock-row">
+            <span class="sb-qtr" id="sb-qtr">Q4</span>
+            <span class="sb-clock" id="sb-clock">2:00</span>
+          </div>
+          <div class="sb-down" id="sb-down">1st & 10 · OWN 25</div>
+        </div>
+        <div class="sb-team" id="sb-home">
+          <div class="sb-tos" id="sb-home-tos"></div>
+          <span class="sb-score" id="sb-home-score">0</span>
+          <span class="sb-abbr" id="sb-home-abbr">HME</span>
+        </div>
+      </div>
+
+      <!-- Win Probability & Grade Bar -->
+      <div class="wp-bar-wrap">
+        <div class="wp-labels">
+          <span>Win Prob: <strong id="wp-val">35%</strong> <span id="wp-delta" class="wp-delta"></span></span>
+          <span id="game-mode-badge" class="pill pill-muted">Daily</span>
+          <span>Drive Grade: <strong id="drive-score-live">—</strong></span>
+        </div>
+        <div class="wp-track">
+          <div class="wp-fill" id="wp-fill" style="width: 35%"></div>
+        </div>
+      </div>
+
+      <!-- Interactive Field Canvas -->
+      <div class="field-wrap">
+        <canvas id="field-canvas" width="900" height="340"></canvas>
+        <div class="field-overlay hidden" id="play-result-banner">
+          <div class="grade-pill" id="result-grade-pill">✓ Optimal</div>
+          <div class="result-text" id="result-play-text"></div>
+          <div class="result-sub" id="result-play-sub"></div>
+        </div>
+      </div>
+
+      <!-- Pre-Snap Intel / Defensive Look -->
+      <div class="intel-bar" id="intel-bar">
+        <div class="intel-item">
+          <span class="intel-label">Defense Look</span>
+          <strong id="def-look-badge" class="look-badge">Base (4-3)</strong>
+        </div>
+        <div class="intel-item">
+          <span class="intel-label">Personnel</span>
+          <strong id="off-personnel-badge">11 Personnel</strong>
+        </div>
+        <div class="intel-item">
+          <span class="intel-label">Scenario</span>
+          <strong id="scenario-title-mini">—</strong>
+        </div>
+      </div>
+
+      <!-- Play-Calling Console (Offense / Defense / Special Teams) -->
+      <div class="console-card" id="play-console">
+        <!-- Tempo & Clock Controls -->
+        <div class="tempo-row" id="tempo-row">
+          <div class="tempo-group">
+            <span class="tempo-label">Tempo:</span>
+            <button class="chip active" data-tempo="huddle">Huddle</button>
+            <button class="chip" data-tempo="hurry">Hurry-Up</button>
+            <button class="chip" data-tempo="milk">Milk Clock</button>
+          </div>
+          <div class="clock-actions">
+            <button class="chip chip-warn" id="btn-timeout">Timeout</button>
+            <button class="chip" id="btn-spike">Spike</button>
+            <button class="chip" id="btn-kneel">Kneel</button>
+          </div>
+        </div>
+
+        <!-- Category Tabs -->
+        <div class="cat-tabs" id="cat-tabs">
+          <button class="cat-tab active" data-cat="pass">Pass</button>
+          <button class="cat-tab" data-cat="run">Run</button>
+          <button class="cat-tab" data-cat="rpo">RPO</button>
+          <button class="cat-tab" data-cat="trick">Trick</button>
+          <button class="cat-tab" data-cat="special">Kick / 4th</button>
+        </div>
+
+        <!-- Receiver Route Customizer (Shown on Pass tab) -->
+        <div class="route-bar" id="route-bar">
+          <div class="route-bar-header">
+            <span>Target & Route (optional override):</span>
+            <button class="btn-link" id="btn-pa-toggle">Play Action: OFF</button>
+            <button class="btn-link" id="btn-oob-toggle">Sideline Focus: OFF</button>
+          </div>
+          <div class="receivers-row" id="receivers-row"></div>
+        </div>
+
+        <!-- Plays Grid -->
+        <div class="plays-grid" id="plays-grid"></div>
+
+        <!-- Defense Console (Shown when opponent has ball) -->
+        <div class="defense-console hidden" id="defense-console">
+          <div class="def-header">
+            <h3>You're on Defense — Call the Look</h3>
+            <button class="chip chip-warn" id="btn-def-timeout">Call Timeout</button>
+          </div>
+          <div class="plays-grid" id="def-plays-grid"></div>
+          <div class="def-footer">
+            <button class="btn btn-secondary btn-sm" id="btn-sim-def-drive">Let Coordinator Call Rest of Drive ⏭</button>
+          </div>
+        </div>
+
+        <!-- PAT / 2-Point Console -->
+        <div class="pat-console hidden" id="pat-console">
+          <h3 id="pat-title">Touchdown! Choose Your Try</h3>
+          <p class="pat-sub" id="pat-era-note"></p>
+          <div class="pat-buttons">
+            <button class="btn btn-primary" id="btn-kick-pat">Kick Extra Point</button>
+            <button class="btn btn-accent" id="btn-go-2pt-pass">Go for 2 (Pass)</button>
+            <button class="btn btn-accent" id="btn-go-2pt-run">Go for 2 (Run)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Drive Play-by-Play Log -->
+      <div class="log-card">
+        <div class="log-header">
+          <h3>Drive Play-by-Play</h3>
+          <span id="log-play-count">0 snaps</span>
+        </div>
+        <div class="log-list" id="play-log-list"></div>
+      </div>
+    </section>
+
+    <!-- ================= POST-GAME RESULTS MODAL / VIEW ================= -->
+    <section id="view-results" class="view">
+      <div class="results-card">
+        <div class="results-banner" id="res-outcome-banner">VICTORY</div>
+        <h2 id="res-scenario-name">—</h2>
+        <p class="res-subtitle" id="res-final-score">—</p>
+
+        <div class="res-metrics">
+          <div class="metric-box">
+            <span class="metric-label">Call Grade</span>
+            <strong class="metric-val" id="res-score-num">88/100</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Percentile</span>
+            <strong class="metric-val" id="res-percentile">Top 14%</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Coach Match</span>
+            <strong class="metric-val" id="res-coach-match">Andy Reid</strong>
+          </div>
+        </div>
+
+        <div class="emoji-grid-box">
+          <div class="emoji-grid" id="res-emoji-grid"></div>
+          <button class="btn btn-primary btn-sm" id="btn-copy-share">📋 Copy Shareable Result</button>
+        </div>
+
+        <div class="history-compare" id="res-history-box">
+          <h4>What Really Happened</h4>
+          <p id="res-history-text"></p>
+        </div>
+
+        <div class="results-actions">
+          <button class="btn btn-primary" id="btn-res-next">Continue</button>
+          <button class="btn btn-secondary" id="btn-res-replay">Replay Drive</button>
+          <button class="btn btn-secondary" id="btn-res-home">Home</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= ARCHIVE / PRACTICE VIEW ================= -->
+    <section id="view-practice" class="view">
+      <div class="archive-header">
+        <h2>25-Year Real NFL Scenario Archive (2001–2025)</h2>
+        <p>Every game automatically switches the rulebook to that exact season.</p>
+        <div class="filter-row">
+          <select id="filter-era" class="select-input">
+            <option value="all">All Eras (2001–2025)</option>
+            <option value="2001-2010">2001–2010 (30-yd KO, 20-yd TB, Sudden Death OT)</option>
+            <option value="2011-2014">2011–2014 (35-yd KO, 20-yd TB, 20-yd PAT)</option>
+            <option value="2015-2023">2015–2023 (33-yd PAT, 25-yd TB)</option>
+            <option value="2024-2026">2024–2026 (Dynamic Kickoff, 30/35-yd TB, Both-Possess OT)</option>
+          </select>
+          <select id="filter-type" class="select-input">
+            <option value="all">All Situations</option>
+            <option value="comeback">Two-Minute Drill (Trailing)</option>
+            <option value="protect">Protect the Lead</option>
+            <option value="tied">Tied / End of Half</option>
+          </select>
+          <button class="btn btn-primary btn-sm" id="btn-random-scenario">🎲 Random Spot</button>
+        </div>
+      </div>
+      <div class="archive-grid" id="archive-grid"></div>
+    </section>
+
+    <!-- ================= SEASON REPORT CARD VIEW ================= -->
+    <section id="view-report" class="view">
+      <div class="report-card">
+        <div class="report-top">
+          <div>
+            <h2>Season Report Card</h2>
+            <p class="muted">Tracks every Daily, Survivor, and Boss drive you've called.</p>
+          </div>
+          <div class="gpa-circle" id="rc-gpa">A-</div>
+        </div>
+
+        <div class="res-metrics">
+          <div class="metric-box">
+            <span class="metric-label">Drives Played</span>
+            <strong class="metric-val" id="rc-total">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Win Rate</span>
+            <strong class="metric-val" id="rc-winrate">0%</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Avg Score</span>
+            <strong class="metric-val" id="rc-avg">0</strong>
+          </div>
+          <div class="metric-box">
+            <span class="metric-label">Beat Real Coach</span>
+            <strong class="metric-val" id="rc-beat-coach">0×</strong>
+          </div>
+        </div>
+
+        <h3>Coaching Badges</h3>
+        <div class="badges-grid" id="rc-badges"></div>
+
+        <h3>Your Top NFL Coach Comps</h3>
+        <div class="coach-comps" id="rc-coaches"></div>
+
+        <h3>Recent Drives</h3>
+        <div class="log-list" id="rc-history"></div>
+
+        <div class="report-actions">
+          <button class="btn btn-primary" id="btn-share-report">📸 Copy Report Card Summary</button>
+          <button class="btn btn-secondary" id="btn-reset-stats">Reset Local Stats</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="rules.js"></script>
+  <script src="scenarios.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
