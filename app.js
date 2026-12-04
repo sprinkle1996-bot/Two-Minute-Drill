@@ -1,1005 +1,958 @@
 /* ==========================================================================
    TWO-MINUTE DRILL (2001–2026) — VERTICAL ALL-22 & REALISTIC DC AI (app.js)
+   Crash-proof initialization + on-screen diagnostics
    ========================================================================== */
 
-const STORAGE_KEY = "tmd_25yr_stats_v1";
-const $ = (id) => document.getElementById(id);
+(function () {
+  "use strict";
 
-// -------------------- PERSISTENT PLAYER STATS --------------------
-function defaultStats() {
-  return {
-    dailyCompleted: {},
-    streak: 0,
-    lastDailyDate: null,
-    freezes: 0,
-    survivorBest: 0,
-    bossWins: 0,
-    bossLosses: 0,
-    totalDrives: 0,
-    totalWins: 0,
-    beatRealCoachCount: 0,
-    scores: [],
-    coachTallies: {},
-    badges: {},
-    history: []
-  };
-}
-
-let playerStats = loadStats();
-
-function loadStats() {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? { ...defaultStats(), ...JSON.parse(raw) } : defaultStats();
-  } catch {
-    return defaultStats();
-  }
-}
-
-function saveStats() {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(playerStats));
-  } catch (e) {
-    console.warn("Could not save stats:", e);
-  }
-}
-
-// -------------------- PLAYBOOK (27 OFFENSIVE PLAYS) --------------------
-const OFFENSE_PLAYS = [
-  // PASS (10)
-  { id: "slants", cat: "pass", name: "Quick Slants", desc: "Fast timing · Beats Blitz", airYds: 6, yac: 4, comp: 0.71, intRate: 0.028, sackRate: 0.03, oob: 0.08, time: 5, beats: ["Zone Blitz", "Cover 0 Blitz"], weak: ["Nickel Cover 2", "Loaded Box"] },
-  { id: "stick", cat: "pass", name: "Stick / Flat", desc: "High % checkdown · Sideline option", airYds: 4, yac: 3, comp: 0.76, intRate: 0.015, sackRate: 0.03, oob: 0.42, time: 5, beats: ["Cover 4 Shell", "Zone Blitz", "Prevent"], weak: ["Sideline Cloud"] },
-  { id: "mesh", cat: "pass", name: "Mesh / Drag", desc: "Crossers vs Man · High YAC", airYds: 5, yac: 6, comp: 0.70, intRate: 0.02, sackRate: 0.05, oob: 0.12, time: 6, beats: ["Zone Blitz", "Cover 0 Blitz", "Cover 3"], weak: ["Nickel Cover 2"] },
-  { id: "quick_out", cat: "pass", name: "Quick Out", desc: "Sideline clock-stopper", airYds: 8, yac: 2, comp: 0.65, intRate: 0.036, sackRate: 0.04, oob: 0.76, time: 5, beats: ["Cover 4 Shell", "Prevent", "Cover 3"], weak: ["Sideline Cloud", "Nickel Cover 2"] },
-  { id: "curl", cat: "pass", name: "Curl / Hitch", desc: "Sit in soft zone · Reliable chains", airYds: 9, yac: 2, comp: 0.67, intRate: 0.025, sackRate: 0.06, oob: 0.24, time: 6, beats: ["Cover 4 Shell", "Prevent", "Cover 3"], weak: ["Zone Blitz"] },
-  { id: "dig", cat: "pass", name: "Dig / Shallow In", desc: "Intermediate middle · 12-16 yds", airYds: 13, yac: 4, comp: 0.59, intRate: 0.035, sackRate: 0.08, oob: 0.06, time: 7, beats: ["Cover 3", "Sideline Cloud", "Cover 4 Shell"], weak: ["Cover 0 Blitz", "Zone Blitz"] },
-  { id: "corner", cat: "pass", name: "Corner / Sail", desc: "Deep sideline · Great for 2-min", airYds: 17, yac: 3, comp: 0.52, intRate: 0.04, sackRate: 0.09, oob: 0.70, time: 7, beats: ["Loaded Box", "Cover 3"], weak: ["Prevent", "Sideline Cloud", "Cover 0 Blitz"] },
-  { id: "seam", cat: "pass", name: "Seam / Post", desc: "Split safeties · Explosive chunk", airYds: 20, yac: 5, comp: 0.47, intRate: 0.048, sackRate: 0.10, oob: 0.08, time: 8, beats: ["Loaded Box", "Nickel Cover 2", "Sideline Cloud"], weak: ["Prevent", "Cover 0 Blitz"] },
-  { id: "fade", cat: "pass", name: "Go / Fade", desc: "1-on-1 boundary shot", airYds: 26, yac: 4, comp: 0.36, intRate: 0.055, sackRate: 0.10, oob: 0.52, time: 8, beats: ["Loaded Box", "Cover 0 Blitz"], weak: ["Prevent", "Cover 4 Shell"] },
-  { id: "hail_mary", cat: "pass", name: "Hail Mary", desc: "Desperation end-zone heave", airYds: 42, yac: 0, comp: 0.13, intRate: 0.16, sackRate: 0.14, oob: 0.04, time: 9, beats: ["Loaded Box"], weak: ["Prevent"] },
-
-  // RUN (7)
-  { id: "inside_zone", cat: "run", name: "Inside Zone", desc: "Balanced interior rush", avgYds: 4.3, spread: 4, fumble: 0.011, oob: 0.04, time: 5, beats: ["Cover 4 Shell", "Prevent", "Nickel Cover 2", "Sideline Cloud"], weak: ["Loaded Box", "Goal Line"] },
-  { id: "power", cat: "run", name: "Power / Iso", desc: "Downhill lead blocker · Short yardage", avgYds: 3.9, spread: 3.5, fumble: 0.012, oob: 0.04, time: 5, beats: ["Cover 4 Shell", "Nickel Cover 2"], weak: ["Loaded Box", "Goal Line"] },
-  { id: "off_tackle", cat: "run", name: "Off-Tackle Strong", desc: "C-gap crease · Physical gain", avgYds: 4.5, spread: 5, fumble: 0.012, oob: 0.12, time: 5, beats: ["Cover 4 Shell", "Cover 3"], weak: ["Loaded Box", "Goal Line"] },
-  { id: "outside_zone", cat: "run", name: "Outside Zone / Toss", desc: "Attack perimeter · Can get OOB", avgYds: 4.8, spread: 6.5, fumble: 0.014, oob: 0.36, time: 6, beats: ["Loaded Box", "Goal Line"], weak: ["Zone Blitz", "Sideline Cloud"] },
-  { id: "draw", cat: "run", name: "Shotgun Draw", desc: "Punishes pass rush & soft shell", avgYds: 5.5, spread: 5.5, fumble: 0.012, oob: 0.06, time: 6, beats: ["Prevent", "Cover 4 Shell", "Zone Blitz"], weak: ["Loaded Box"] },
-  { id: "qb_sneak", cat: "run", name: "QB Sneak", desc: "82% conversion on 1 yard", avgYds: 1.8, spread: 1.4, fumble: 0.008, oob: 0.0, time: 4, beats: ["Cover 4 Shell", "Cover 3", "Nickel Cover 2"], weak: ["Goal Line"] },
-  { id: "qb_keeper", cat: "run", name: "QB Keeper / Boot", desc: "Edge read · High upside", avgYds: 5.2, spread: 6, fumble: 0.02, oob: 0.30, time: 6, beats: ["Loaded Box", "Cover 3"], weak: ["Zone Blitz", "Cover 0 Blitz"] },
-
-  // RPO (3)
-  { id: "rpo_slant", cat: "rpo", name: "RPO Slant", desc: "Read LB · Run or quick slant", airYds: 7, yac: 4, comp: 0.72, intRate: 0.025, sackRate: 0.02, oob: 0.10, time: 5, beats: ["Loaded Box", "Cover 3"], weak: ["Nickel Cover 2"] },
-  { id: "rpo_bubble", cat: "rpo", name: "RPO Bubble Screen", desc: "Quick perimeter throw · Safe", airYds: 1, yac: 6, comp: 0.80, intRate: 0.015, sackRate: 0.01, oob: 0.40, time: 5, beats: ["Zone Blitz", "Cover 0 Blitz", "Loaded Box"], weak: ["Sideline Cloud", "Nickel Cover 2"] },
-  { id: "rpo_seam", cat: "rpo", name: "RPO Peek Seam", desc: "Punishes crashing safeties", airYds: 14, yac: 5, comp: 0.58, intRate: 0.038, sackRate: 0.04, oob: 0.08, time: 6, beats: ["Loaded Box"], weak: ["Cover 4 Shell", "Prevent"] },
-
-  // TRICK (3)
-  { id: "flea_flicker", cat: "trick", name: "Flea Flicker", desc: "High risk / huge explosive", airYds: 29, yac: 6, comp: 0.44, intRate: 0.075, sackRate: 0.14, oob: 0.22, time: 8, beats: ["Loaded Box", "Goal Line"], weak: ["Prevent", "Cover 4 Shell", "Cover 0 Blitz"] },
-  { id: "jet_sweep", cat: "trick", name: "Jet Sweep", desc: "WR speed to the edge", avgYds: 5.8, spread: 7, fumble: 0.022, oob: 0.44, time: 5, beats: ["Loaded Box", "Cover 3"], weak: ["Zone Blitz", "Sideline Cloud"] },
-  { id: "hb_pass", cat: "trick", name: "Halfback Pass", desc: "Surprise toss-pass · Red zone", airYds: 19, yac: 4, comp: 0.48, intRate: 0.09, sackRate: 0.09, oob: 0.18, time: 7, beats: ["Loaded Box", "Goal Line"], weak: ["Cover 4 Shell", "Prevent"] },
-
-  // SPECIAL / KICK / 4TH (4)
-  { id: "field_goal", cat: "special", name: "Field Goal", desc: "Kick distance = 100 - yd + 17", time: 5 },
-  { id: "punt", cat: "special", name: "Punt", desc: "Flip field position", time: 6 },
-  { id: "fake_kick", cat: "special", name: "Fake FG / Punt", desc: "Surprise 4th-down gamble", avgYds: 6.2, spread: 6.5, fumble: 0.02, oob: 0.18, time: 6, beats: ["Cover 3", "Cover 4 Shell"], weak: ["Zone Blitz"] },
-  { id: "onside_kick", cat: "special", name: "Onside Kick", desc: "Uses exact era NFL recovery rules", time: 4 }
-];
-
-const ROUTE_TREES = {
-  WR: [
-    { name: "Slant", airMod: -2, compMod: 0.06, intMod: 0.005, oobMod: -0.15 },
-    { name: "Hitch", airMod: -1, compMod: 0.07, intMod: -0.005, oobMod: 0.05 },
-    { name: "Out", airMod: 1, compMod: 0.01, intMod: 0.01, oobMod: 0.35 },
-    { name: "Dig", airMod: 4, compMod: -0.03, intMod: 0.008, oobMod: -0.2 },
-    { name: "Corner", airMod: 7, compMod: -0.06, intMod: 0.01, oobMod: 0.3 },
-    { name: "Post", airMod: 8, compMod: -0.07, intMod: 0.015, oobMod: -0.2 },
-    { name: "Go", airMod: 12, compMod: -0.12, intMod: 0.02, oobMod: 0.15 },
-    { name: "Screen", airMod: -6, compMod: 0.14, intMod: -0.012, oobMod: 0.2 }
-  ],
-  TE: [
-    { name: "Flat", airMod: -4, compMod: 0.11, intMod: -0.01, oobMod: 0.25 },
-    { name: "Hitch", airMod: -1, compMod: 0.07, intMod: -0.005, oobMod: 0.0 },
-    { name: "Out", airMod: 1, compMod: 0.02, intMod: 0.005, oobMod: 0.3 },
-    { name: "Crosser", airMod: 2, compMod: 0.04, intMod: 0.005, oobMod: -0.15 },
-    { name: "Dig", airMod: 4, compMod: -0.02, intMod: 0.008, oobMod: -0.15 },
-    { name: "Seam", airMod: 8, compMod: -0.06, intMod: 0.015, oobMod: -0.2 }
-  ],
-  RB: [
-    { name: "Flat", airMod: -5, compMod: 0.13, intMod: -0.012, oobMod: 0.3 },
-    { name: "Angle", airMod: -2, compMod: 0.08, intMod: -0.005, oobMod: -0.1 },
-    { name: "Screen", airMod: -6, compMod: 0.12, intMod: -0.01, oobMod: 0.18 },
-    { name: "Wheel", airMod: 7, compMod: -0.06, intMod: 0.01, oobMod: 0.32 }
-  ]
-};
-
-const DEFENSE_PLAYS = [
-  { id: "base", name: "Cover 3 (Base)", look: "Cover 3", desc: "Balanced 4-man rush · Solid vs run & pass" },
-  { id: "blitz", name: "Zone Blitz (5-Man)", look: "Zone Blitz", desc: "High sack rate · Vulnerable to quick passes" },
-  { id: "zero_blitz", name: "Cover 0 Blitz", look: "Cover 0 Blitz", desc: "Max heat · Huge sack or huge TD" },
-  { id: "loaded", name: "Loaded Box (8-Man)", look: "Loaded Box", desc: "Stuffs the run · Vulnerable to PA & deep shots" },
-  { id: "nickel", name: "Nickel (Cover 2)", look: "Nickel Cover 2", desc: "Takes away flats & slants · Open deep middle" },
-  { id: "sideline", name: "Sideline Cloud", look: "Sideline Cloud", desc: "Denies out-of-bounds catches · Soft middle" },
-  { id: "dime", name: "Cover 4 (Soft Shell)", look: "Cover 4 Shell", desc: "Limits explosive plays · Gives up runs/checkdowns" },
-  { id: "prevent", name: "Prevent (3-Deep)", look: "Prevent", desc: "Guards end zone & sidelines · Soft underneath" }
-];
-
-// Realistic positional defender templates (so every game has authentic jersey numbers & labels)
-const DEF_ROSTER_TEMPLATE = [
-  { pos: "DE", num: 97, label: "EDGE" },
-  { pos: "DT", num: 98, label: "DT" },
-  { pos: "DT", num: 91, label: "NT" },
-  { pos: "DE", num: 55, label: "EDGE" },
-  { pos: "OLB", num: 53, label: "WLB" },
-  { pos: "MLB", num: 54, label: "MLB" },
-  { pos: "OLB", num: 58, label: "SLB" },
-  { pos: "CB1", num: 27, label: "CB1" },
-  { pos: "CB2", num: 24, label: "CB2" },
-  { pos: "FS", num: 32, label: "FS" },
-  { pos: "SS", num: 21, label: "SS" }
-];
-
-// -------------------- ACTIVE GAME STATE --------------------
-let gameState = null;
-
-function createGameState(scenario, mode = "daily", extra = {}) {
-  const rules = window.getRulebook(scenario.season, scenario.isPlayoffs);
-  const state = {
-    scenario,
-    rules,
-    mode,
-    dhLeg: extra.dhLeg || 1,
-    dhFirstScore: extra.dhFirstScore || 0,
-    survivorRun: extra.survivorRun || 0,
-
-    userScore: scenario.userScore,
-    oppScore: scenario.oppScore,
-    quarter: scenario.quarter || "Q4",
-    clock: scenario.clock,
-    clockRunning: false,
-    twoMinWarned: scenario.clock <= 120 || scenario.quarter === "OT",
-
-    possession: extra.startOnDefense ? "opp" : "user",
-    down: scenario.down,
-    toGo: scenario.toGo,
-    yardLine: scenario.yardLine,
-    userTO: scenario.userTO,
-    oppTO: scenario.oppTO,
-
-    inOT: scenario.quarter === "OT",
-    otPossessions: scenario.quarter === "OT" ? 1 : 0,
-
-    tempo: "huddle",
-    activeCat: "pass",
-    playAction: false,
-    sidelineFocus: false,
-    showRoutes: true,
-    selectedRecIdx: 0,
-    recRouteOverrides: scenario.receivers.map((_, i) => (i === 0 ? 2 : i === 1 ? 3 : 0)),
-    awaitingPAT: false,
-
-    defLook: "Cover 3",
-    defIntentNote: "",
-    bracketedRecIdx: -1, // realistic DC double-team on hot receiver
-
-    // Tendency memory (drives realistic DC adjustments in ALL modes, boosted in Boss)
-    dcMemory: {
-      passCount: 0,
-      runCount: 0,
-      deepCount: 0,
-      quickCount: 0,
-      sidelineCount: 0,
-      targetCounts: scenario.receivers.map(() => 0),
-      lastPlayId: null
-    },
-
-    snaps: [],
-    tendencies: { pass: 0, run: 0, deep: 0, hurry: 0, fourthGo: 0, trick: 0 },
-    startWP: 0.5,
-    currentWP: 0.5,
-    finished: false,
-    won: false
+  const STORAGE_KEY = "tmd_25yr_stats_v1";
+  const $ = (id) => document.getElementById(id);
+  const on = (id, ev, fn) => {
+    const el = $(id);
+    if (el) el.addEventListener(ev, fn);
   };
 
-  updateDefensiveReaction(state);
-  state.startWP = estimateWinProb(state);
-  state.currentWP = state.startWP;
-  return state;
-}
-
-// -------------------- REALISTIC DEFENSIVE COORDINATOR AI --------------------
-function updateDefensiveReaction(s) {
-  const diff = s.userScore - s.oppScore; // negative means user is trailing
-  const mem = s.dcMemory;
-  const totalPlays = mem.passCount + mem.runCount;
-  const fgDist = 100 - s.yardLine + 17;
-
-  // 1. Check if offense is feeding one receiver -> bracket/double them!
-  s.bracketedRecIdx = -1;
-  let maxTargets = 0;
-  let hotIdx = -1;
-  mem.targetCounts.forEach((cnt, i) => {
-    if (cnt > maxTargets) {
-      maxTargets = cnt;
-      hotIdx = i;
-    }
-  });
-  const bracketThreshold = s.mode === "boss" ? 2 : 3;
-  if (maxTargets >= bracketThreshold && hotIdx >= 0) {
-    s.bracketedRecIdx = hotIdx;
+  function showInitError(msg) {
+    const title = $("home-daily-title");
+    if (title) title.textContent = "Error: " + msg;
+    const sub = $("home-daily-sub");
+    if (sub) sub.textContent = "Check that rules.js and scenarios.js are in the same GitHub folder and hard-refresh.";
   }
 
-  // 2. Situational NFL Defensive Coordinator Logic
-  // A. Goal-line / inside 4-yard line
-  if (s.yardLine >= 96) {
-    s.defLook = s.toGo <= 2 ? "Goal Line" : (Math.random() < 0.55 ? "Cover 0 Blitz" : "Goal Line");
-    s.defIntentNote = "Defense tightens into Goal Line / press coverage.";
-    return;
-  }
-
-  // B. Hail Mary / Desperation spot (trailing, <= 16 sec, outside FG range)
-  if (diff < 0 && s.clock <= 16 && fgDist > 58) {
-    s.defLook = "Prevent";
-    s.defIntentNote = "Prevent shell guarding the end zone and boundary.";
-    return;
-  }
-
-  // C. User trailing or tied late with 0 timeouts -> Defense guards sidelines!
-  if (diff <= 0 && s.clock <= 75 && s.userTO === 0 && s.yardLine < 80) {
-    s.defLook = Math.random() < 0.72 ? "Sideline Cloud" : "Prevent";
-    s.defIntentNote = "Defense sits on the sidelines to keep you inbounds and bleed the clock.";
-    return;
-  }
-
-  // D. User ahead late (protecting lead / milking clock) -> Stack the box!
-  if (diff > 0 && s.clock <= 150) {
-    s.defLook = s.toGo <= 3 ? "Loaded Box" : (Math.random() < 0.75 ? "Loaded Box" : "Zone Blitz");
-    s.defIntentNote = "Defense loads the box to stuff the run and force a throw.";
-    return;
-  }
-
-  // E. 3rd or 4th & short (<= 2 yds)
-  if (s.down >= 3 && s.toGo <= 2) {
-    s.defLook = Math.random() < 0.65 ? "Loaded Box" : "Cover 0 Blitz";
-    s.defIntentNote = "Heavy box & press look for short-yardage stop.";
-    return;
-  }
-
-  // F. 3rd or 4th & long (>= 9 yds)
-  if (s.down >= 3 && s.toGo >= 9) {
-    const r = Math.random();
-    s.defLook = r < 0.45 ? "Cover 4 Shell" : r < 0.75 ? "Nickel Cover 2" : "Zone Blitz";
-    s.defIntentNote = "Sticks defense protecting the first-down marker.";
-    return;
-  }
-
-  // G. Tendency-based adjustment (Stronger in Boss Mode: The Ghost)
-  if (totalPlays >= 2) {
-    const runRatio = mem.runCount / totalPlays;
-    const passRatio = mem.passCount / totalPlays;
-    const reactChance = s.mode === "boss" ? 0.85 : 0.55;
-
-    if (Math.random() < reactChance) {
-      if (runRatio >= 0.58) {
-        s.defLook = "Loaded Box";
-        s.defIntentNote = s.mode === "boss" ? "The Ghost stacks the box vs your run script." : "DC brings a safety into the box vs your run game.";
-        return;
-      }
-      if (mem.deepCount >= 2) {
-        s.defLook = "Cover 4 Shell";
-        s.defIntentNote = s.mode === "boss" ? "The Ghost drops into a 2-high shell vs deep shots." : "Safeties deepen to take away vertical routes.";
-        return;
-      }
-      if (mem.sidelineCount >= 2) {
-        s.defLook = "Sideline Cloud";
-        s.defIntentNote = "Corners widen to jump your sideline routes.";
-        return;
-      }
-      if (mem.quickCount >= 2 && passRatio >= 0.7) {
-        s.defLook = "Nickel Cover 2";
-        s.defIntentNote = "Nickel package jumping quick underneath throws.";
-        return;
-      }
-      if (passRatio >= 0.78 && s.down >= 2) {
-        s.defLook = "Zone Blitz";
-        s.defIntentNote = "DC brings 5-man pressure against your pass-heavy attack.";
-        return;
-      }
-    }
-  }
-
-  // H. Default realistic two-minute base looks
-  const baseLooks = diff < 0 && s.clock <= 120
-    ? ["Cover 4 Shell", "Nickel Cover 2", "Cover 3", "Sideline Cloud", "Zone Blitz"]
-    : ["Cover 3", "Nickel Cover 2", "Cover 4 Shell", "Loaded Box", "Zone Blitz"];
-
-  s.defLook = baseLooks[Math.floor(Math.random() * baseLooks.length)];
-  s.defIntentNote = "";
-}
-
-// Compute individual receiver matchup score (-1 = red/worse, 0 = yellow, +1 = green/better)
-function getReceiverMatchup(s, recIdx) {
-  const rec = s.scenario.receivers[recIdx];
-  if (!rec) return 0;
-  const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
-  const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
-  const route = routes[s.recRouteOverrides[recIdx] || 0] || routes[0];
-
-  let score = ((rec.rating || 85) - 85) / 14; // talent baseline
-
-  // Coverage leverage vs route type
-  if (s.defLook === "Loaded Box" || s.defLook === "Goal Line" || s.defLook === "Cover 0 Blitz") {
-    if (["Go", "Post", "Corner", "Seam", "Slant", "Wheel"].includes(route.name)) score += 0.55;
-    if (["Screen", "Flat"].includes(route.name)) score += 0.2;
-  } else if (s.defLook === "Prevent" || s.defLook === "Cover 4 Shell") {
-    if (["Go", "Post", "Corner", "Seam"].includes(route.name)) score -= 0.65;
-    if (["Hitch", "Flat", "Dig", "Out", "Angle", "Crosser"].includes(route.name)) score += 0.45;
-  } else if (s.defLook === "Sideline Cloud") {
-    if (["Out", "Corner", "Flat", "Wheel"].includes(route.name)) score -= 0.7;
-    if (["Dig", "Seam", "Post", "Slant", "Crosser"].includes(route.name)) score += 0.5;
-  } else if (s.defLook === "Nickel Cover 2") {
-    if (["Flat", "Screen", "Slant", "Out"].includes(route.name)) score -= 0.45;
-    if (["Seam", "Post", "Corner", "Dig"].includes(route.name)) score += 0.45;
-  } else if (s.defLook === "Zone Blitz") {
-    if (["Slant", "Hitch", "Flat", "Screen", "Crosser"].includes(route.name)) score += 0.5;
-    if (["Go", "Post", "Corner"].includes(route.name)) score -= 0.4;
-  }
-
-  // Bracket / double-team penalty if DC is keying on this receiver
-  if (s.bracketedRecIdx === recIdx) score -= 0.75;
-
-  return Math.max(-1, Math.min(1, score));
-}
-
-function matchupColor(score) {
-  if (score >= 0.32) return "#22c55e"; // green (better)
-  if (score >= -0.22) return "#eab308"; // yellow (even)
-  return "#ef4444"; // red (worse)
-}
-
-// -------------------- WIN PROBABILITY & GRADING ENGINE --------------------
-function estimateWinProb(s) {
-  const diff = s.userScore - s.oppScore;
-  const t = Math.max(0, s.clock);
-
-  if (t <= 0 && !s.awaitingPAT) {
-    if (diff > 0) return 1;
-    if (diff < 0) return 0;
-    return 0.5;
-  }
-
-  const timeWeight = Math.max(0.18, Math.sqrt(t / 300));
-  let z = diff / (3.8 * timeWeight);
-
-  const posSign = s.possession === "user" ? 1 : -1;
-  const fgDist = 100 - s.yardLine + 17;
-  const inFGRange = fgDist <= (s.scenario.kickerRange || 54);
-
-  let fieldBonus = ((s.yardLine - 25) / 75) * 1.15;
-  if (inFGRange && Math.abs(diff) <= 3) fieldBonus += 0.55;
-  if (s.down === 4 && s.toGo > 3 && !inFGRange) fieldBonus -= 0.55;
-  if (s.down === 3 && s.toGo >= 10) fieldBonus -= 0.25;
-
-  const toVal = ((s.userTO - s.oppTO) * 0.14) * (t < 150 ? 1.3 : 0.6);
-  if (diff === 0 && t < 30 && s.rules.otBothPossess) z += 0.05 * posSign;
-
-  z += posSign * (0.45 + fieldBonus) + toVal;
-  return Math.max(0.01, Math.min(0.99, 1 / (1 + Math.exp(-z))));
-}
-
-function fgMakeProbability(dist, range) {
-  if (dist <= 30) return 0.98;
-  if (dist <= 40) return 0.91;
-  if (dist <= 48) return 0.80;
-  if (dist <= range) return 0.68;
-  if (dist <= range + 5) return 0.44;
-  if (dist <= range + 10) return 0.18;
-  return 0.04;
-}
-
-function getTempoRunoff(tempo) {
-  if (tempo === "hurry") return Math.floor(8 + Math.random() * 5);
-  if (tempo === "milk") return Math.floor(33 + Math.random() * 7);
-  return Math.floor(19 + Math.random() * 8);
-}
-
-function evaluatePlayEV(s, play) {
-  const diff = s.userScore - s.oppScore;
-  const fgDist = 100 - s.yardLine + 17;
-  const kickerRange = s.scenario.kickerRange || 54;
-
-  if (play.id === "field_goal") {
-    const makeProb = fgMakeProbability(fgDist, kickerRange);
-    if (diff < -3 && s.clock < 45) return Math.max(0.01, s.currentWP - 0.25);
-    if (diff > 0 && s.down < 4 && s.clock > 25) return Math.max(0.05, s.currentWP - 0.08);
-    const simMake = { ...s, userScore: s.userScore + 3, possession: "opp", yardLine: s.rules.touchbackSpot, clock: Math.max(0, s.clock - 6) };
-    const simMiss = { ...s, possession: "opp", yardLine: Math.max(20, 100 - (s.yardLine - 7)), clock: Math.max(0, s.clock - 6) };
-    return makeProb * estimateWinProb(simMake) + (1 - makeProb) * estimateWinProb(simMiss);
-  }
-
-  if (play.id === "punt") {
-    if (diff < 0 && s.clock < 110) return Math.max(0.01, s.currentWP - 0.30);
-    if (s.down < 4) return 0.02;
-    const oppSpot = Math.max(10, Math.min(80, 100 - (s.yardLine + 42)));
-    const simPunt = { ...s, possession: "opp", yardLine: oppSpot, down: 1, toGo: 10, clock: Math.max(0, s.clock - 8) };
-    return estimateWinProb(simPunt);
-  }
-
-  if (play.id === "onside_kick") {
-    return s.rules.onsideProb * 0.45 + (1 - s.rules.onsideProb) * 0.05;
-  }
-
-  const lookMatch = (play.beats || []).includes(s.defLook) ? 1.18 : (play.weak || []).includes(s.defLook) ? 0.78 : 1.0;
-  let expectedYds = 0;
-  let turnoverProb = 0.02;
-
-  if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
-    expectedYds = (play.avgYds || 4) * lookMatch;
-    turnoverProb = play.fumble || 0.012;
-  } else {
-    const comp = Math.min(0.88, Math.max(0.10, (play.comp || 0.6) * lookMatch));
-    expectedYds = comp * ((play.airYds || 8) + (play.yac || 3)) - (play.sackRate || 0.05) * 6;
-    turnoverProb = (play.intRate || 0.03) * (lookMatch < 1 ? 1.35 : 0.85);
-  }
-
-  const runoff = s.clockRunning ? getTempoRunoff(s.tempo) : 0;
-  const nextClock = Math.max(0, s.clock - ((play.time || 6) + runoff));
-
-  let clockPenalty = 0;
-  if (diff < 0 && s.clock < 45 && s.userTO === 0 && (play.oob || 0.1) < 0.25 && play.cat === "run") clockPenalty = 0.12;
-  if (diff > 0 && s.oppTO === 0 && s.clock <= (4 - s.down + 1) * 38 && play.cat === "pass") clockPenalty = 0.14;
-
-  const nextYd = Math.min(100, Math.max(1, s.yardLine + expectedYds));
-  const converted = expectedYds >= s.toGo;
-  let simNext;
-
-  if (nextYd >= 100) {
-    simNext = { ...s, userScore: s.userScore + 7, possession: "opp", yardLine: s.rules.touchbackSpot, clock: nextClock };
-  } else if (s.down === 4 && !converted) {
-    simNext = { ...s, possession: "opp", yardLine: 100 - nextYd, down: 1, toGo: 10, clock: nextClock };
-  } else {
-    simNext = {
-      ...s,
-      yardLine: nextYd,
-      down: converted ? 1 : s.down + 1,
-      toGo: converted ? Math.min(10, 100 - nextYd) : Math.max(1, s.toGo - expectedYds),
-      clock: nextClock
+  // -------------------- PERSISTENT PLAYER STATS --------------------
+  function defaultStats() {
+    return {
+      dailyCompleted: {},
+      streak: 0,
+      lastDailyDate: null,
+      freezes: 0,
+      survivorBest: 0,
+      bossWins: 0,
+      bossLosses: 0,
+      totalDrives: 0,
+      totalWins: 0,
+      beatRealCoachCount: 0,
+      scores: [],
+      coachTallies: {},
+      badges: {},
+      history: []
     };
   }
 
-  const simTO = { ...s, possession: "opp", yardLine: Math.max(20, 100 - nextYd), down: 1, toGo: 10, clock: nextClock };
-  return Math.max(0.01, Math.min(0.99, (1 - turnoverProb) * estimateWinProb(simNext) + turnoverProb * estimateWinProb(simTO) - clockPenalty));
-}
-
-function gradeDecision(s, chosenPlay) {
-  const candidates = OFFENSE_PLAYS.filter((p) => {
-    if (p.id === "onside_kick") return false;
-    if (p.id === "punt" && s.down < 4) return false;
-    if (p.id === "field_goal" && (100 - s.yardLine + 17) > (s.scenario.kickerRange || 54) + 6) return false;
-    return true;
-  });
-
-  let bestEV = -1;
-  let bestPlay = candidates[0];
-  for (const c of candidates) {
-    const ev = evaluatePlayEV(s, c);
-    if (ev > bestEV) {
-      bestEV = ev;
-      bestPlay = c;
+  function loadStats() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? { ...defaultStats(), ...JSON.parse(raw) } : defaultStats();
+    } catch {
+      return defaultStats();
     }
   }
 
-  const chosenEV = evaluatePlayEV(s, chosenPlay);
-  const wpLoss = Math.max(0, bestEV - chosenEV);
-  const nflFreq = Math.min(62, Math.max(8, Math.round(38 - wpLoss * 190)));
+  let playerStats = loadStats();
 
-  let grade = "Optimal", symbol = "✓", color = "green", emoji = "🟩", pts = 100;
-  if (wpLoss > 0.11) {
-    grade = "Costly"; symbol = "!"; color = "red"; emoji = "🟥"; pts = 38;
-  } else if (wpLoss > 0.055) {
-    grade = "Risky"; symbol = "!"; color = "orange"; emoji = "🟧"; pts = 66;
-  } else if (wpLoss > 0.022) {
-    grade = "Solid"; symbol = "≈"; color = "yellow"; emoji = "🟨"; pts = 86;
+  function saveStats() {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(playerStats));
+    } catch (e) {
+      console.warn("Could not save stats:", e);
+    }
   }
 
-  return { grade, symbol, color, emoji, pts, wpLoss, bestPlayName: bestPlay.name, nflFreq };
-}
+  // -------------------- PLAYBOOK (27 OFFENSIVE PLAYS) --------------------
+  const OFFENSE_PLAYS = [
+    // PASS (10)
+    { id: "slants", cat: "pass", name: "Quick Slants", desc: "Fast timing · Beats Blitz", airYds: 6, yac: 4, comp: 0.71, intRate: 0.028, sackRate: 0.03, oob: 0.08, time: 5, beats: ["Zone Blitz", "Cover 0 Blitz"], weak: ["Nickel Cover 2", "Loaded Box"] },
+    { id: "stick", cat: "pass", name: "Stick / Flat", desc: "High % checkdown · Sideline option", airYds: 4, yac: 3, comp: 0.76, intRate: 0.015, sackRate: 0.03, oob: 0.42, time: 5, beats: ["Cover 4 Shell", "Zone Blitz", "Prevent"], weak: ["Sideline Cloud"] },
+    { id: "mesh", cat: "pass", name: "Mesh / Drag", desc: "Crossers vs Man · High YAC", airYds: 5, yac: 6, comp: 0.70, intRate: 0.02, sackRate: 0.05, oob: 0.12, time: 6, beats: ["Zone Blitz", "Cover 0 Blitz", "Cover 3"], weak: ["Nickel Cover 2"] },
+    { id: "quick_out", cat: "pass", name: "Quick Out", desc: "Sideline clock-stopper", airYds: 8, yac: 2, comp: 0.65, intRate: 0.036, sackRate: 0.04, oob: 0.76, time: 5, beats: ["Cover 4 Shell", "Prevent", "Cover 3"], weak: ["Sideline Cloud", "Nickel Cover 2"] },
+    { id: "curl", cat: "pass", name: "Curl / Hitch", desc: "Sit in soft zone · Reliable chains", airYds: 9, yac: 2, comp: 0.67, intRate: 0.025, sackRate: 0.06, oob: 0.24, time: 6, beats: ["Cover 4 Shell", "Prevent", "Cover 3"], weak: ["Zone Blitz"] },
+    { id: "dig", cat: "pass", name: "Dig / Shallow In", desc: "Intermediate middle · 12-16 yds", airYds: 13, yac: 4, comp: 0.59, intRate: 0.035, sackRate: 0.08, oob: 0.06, time: 7, beats: ["Cover 3", "Sideline Cloud", "Cover 4 Shell"], weak: ["Cover 0 Blitz", "Zone Blitz"] },
+    { id: "corner", cat: "pass", name: "Corner / Sail", desc: "Deep sideline · Great for 2-min", airYds: 17, yac: 3, comp: 0.52, intRate: 0.04, sackRate: 0.09, oob: 0.70, time: 7, beats: ["Loaded Box", "Cover 3"], weak: ["Prevent", "Sideline Cloud", "Cover 0 Blitz"] },
+    { id: "seam", cat: "pass", name: "Seam / Post", desc: "Split safeties · Explosive chunk", airYds: 20, yac: 5, comp: 0.47, intRate: 0.048, sackRate: 0.10, oob: 0.08, time: 8, beats: ["Loaded Box", "Nickel Cover 2", "Sideline Cloud"], weak: ["Prevent", "Cover 0 Blitz"] },
+    { id: "fade", cat: "pass", name: "Go / Fade", desc: "1-on-1 boundary shot", airYds: 26, yac: 4, comp: 0.36, intRate: 0.055, sackRate: 0.10, oob: 0.52, time: 8, beats: ["Loaded Box", "Cover 0 Blitz"], weak: ["Prevent", "Cover 4 Shell"] },
+    { id: "hail_mary", cat: "pass", name: "Hail Mary", desc: "Desperation end-zone heave", airYds: 42, yac: 0, comp: 0.13, intRate: 0.16, sackRate: 0.14, oob: 0.04, time: 9, beats: ["Loaded Box"], weak: ["Prevent"] },
 
-// -------------------- CLOCK ACTIONS --------------------
-function handleClockAction(action) {
-  const s = gameState;
-  if (!s || s.finished || s.awaitingPAT) return;
+    // RUN (7)
+    { id: "inside_zone", cat: "run", name: "Inside Zone", desc: "Balanced interior rush", avgYds: 4.3, spread: 4, fumble: 0.011, oob: 0.04, time: 5, beats: ["Cover 4 Shell", "Prevent", "Nickel Cover 2", "Sideline Cloud"], weak: ["Loaded Box", "Goal Line"] },
+    { id: "power", cat: "run", name: "Power / Iso", desc: "Downhill lead blocker · Short yardage", avgYds: 3.9, spread: 3.5, fumble: 0.012, oob: 0.04, time: 5, beats: ["Cover 4 Shell", "Nickel Cover 2"], weak: ["Loaded Box", "Goal Line"] },
+    { id: "off_tackle", cat: "run", name: "Off-Tackle Strong", desc: "C-gap crease · Physical gain", avgYds: 4.5, spread: 5, fumble: 0.012, oob: 0.12, time: 5, beats: ["Cover 4 Shell", "Cover 3"], weak: ["Loaded Box", "Goal Line"] },
+    { id: "outside_zone", cat: "run", name: "Outside Zone / Toss", desc: "Attack perimeter · Can get OOB", avgYds: 4.8, spread: 6.5, fumble: 0.014, oob: 0.36, time: 6, beats: ["Loaded Box", "Goal Line"], weak: ["Zone Blitz", "Sideline Cloud"] },
+    { id: "draw", cat: "run", name: "Shotgun Draw", desc: "Punishes pass rush & soft shell", avgYds: 5.5, spread: 5.5, fumble: 0.012, oob: 0.06, time: 6, beats: ["Prevent", "Cover 4 Shell", "Zone Blitz"], weak: ["Loaded Box"] },
+    { id: "qb_sneak", cat: "run", name: "QB Sneak", desc: "82% conversion on 1 yard", avgYds: 1.8, spread: 1.4, fumble: 0.008, oob: 0.0, time: 4, beats: ["Cover 4 Shell", "Cover 3", "Nickel Cover 2"], weak: ["Goal Line"] },
+    { id: "qb_keeper", cat: "run", name: "QB Keeper / Boot", desc: "Edge read · High upside", avgYds: 5.2, spread: 6, fumble: 0.02, oob: 0.30, time: 6, beats: ["Loaded Box", "Cover 3"], weak: ["Zone Blitz", "Cover 0 Blitz"] },
 
-  if (action === "timeout") {
-    if (s.userTO <= 0) return;
-    s.userTO -= 1;
-    s.clockRunning = false;
-    const wpBefore = s.currentWP;
-    s.currentWP = estimateWinProb(s);
-    logSnap(s, {
-      callName: "Timeout",
-      ydHead: "TIMEOUT",
-      grade: "Optimal",
-      symbol: "✓",
-      color: "green",
-      emoji: "🟩",
-      pts: 95,
-      wpBefore,
-      wpAfter: s.currentWP,
-      wpLoss: 0,
-      bestPlayName: "Timeout",
-      nflFreq: 74,
-      text: `${s.scenario.userTeam} burns a timeout (${s.userTO} remaining). Clock stops at ${formatClock(s.clock)}.`
+    // RPO (3)
+    { id: "rpo_slant", cat: "rpo", name: "RPO Slant", desc: "Read LB · Run or quick slant", airYds: 7, yac: 4, comp: 0.72, intRate: 0.025, sackRate: 0.02, oob: 0.10, time: 5, beats: ["Loaded Box", "Cover 3"], weak: ["Nickel Cover 2"] },
+    { id: "rpo_bubble", cat: "rpo", name: "RPO Bubble Screen", desc: "Quick perimeter throw · Safe", airYds: 1, yac: 6, comp: 0.80, intRate: 0.015, sackRate: 0.01, oob: 0.40, time: 5, beats: ["Zone Blitz", "Cover 0 Blitz", "Loaded Box"], weak: ["Sideline Cloud", "Nickel Cover 2"] },
+    { id: "rpo_seam", cat: "rpo", name: "RPO Peek Seam", desc: "Punishes crashing safeties", airYds: 14, yac: 5, comp: 0.58, intRate: 0.038, sackRate: 0.04, oob: 0.08, time: 6, beats: ["Loaded Box"], weak: ["Cover 4 Shell", "Prevent"] },
+
+    // TRICK (3)
+    { id: "flea_flicker", cat: "trick", name: "Flea Flicker", desc: "High risk / huge explosive", airYds: 29, yac: 6, comp: 0.44, intRate: 0.075, sackRate: 0.14, oob: 0.22, time: 8, beats: ["Loaded Box", "Goal Line"], weak: ["Prevent", "Cover 4 Shell", "Cover 0 Blitz"] },
+    { id: "jet_sweep", cat: "trick", name: "Jet Sweep", desc: "WR speed to the edge", avgYds: 5.8, spread: 7, fumble: 0.022, oob: 0.44, time: 5, beats: ["Loaded Box", "Cover 3"], weak: ["Zone Blitz", "Sideline Cloud"] },
+    { id: "hb_pass", cat: "trick", name: "Halfback Pass", desc: "Surprise toss-pass · Red zone", airYds: 19, yac: 4, comp: 0.48, intRate: 0.09, sackRate: 0.09, oob: 0.18, time: 7, beats: ["Loaded Box", "Goal Line"], weak: ["Cover 4 Shell", "Prevent"] },
+
+    // SPECIAL / KICK / 4TH (4)
+    { id: "field_goal", cat: "special", name: "Field Goal", desc: "Kick distance = 100 - yd + 17", time: 5 },
+    { id: "punt", cat: "special", name: "Punt", desc: "Flip field position", time: 6 },
+    { id: "fake_kick", cat: "special", name: "Fake FG / Punt", desc: "Surprise 4th-down gamble", avgYds: 6.2, spread: 6.5, fumble: 0.02, oob: 0.18, time: 6, beats: ["Cover 3", "Cover 4 Shell"], weak: ["Zone Blitz"] },
+    { id: "onside_kick", cat: "special", name: "Onside Kick", desc: "Uses exact era NFL recovery rules", time: 4 }
+  ];
+
+  const ROUTE_TREES = {
+    WR: [
+      { name: "Slant", airMod: -2, compMod: 0.06, intMod: 0.005, oobMod: -0.15 },
+      { name: "Hitch", airMod: -1, compMod: 0.07, intMod: -0.005, oobMod: 0.05 },
+      { name: "Out", airMod: 1, compMod: 0.01, intMod: 0.01, oobMod: 0.35 },
+      { name: "Dig", airMod: 4, compMod: -0.03, intMod: 0.008, oobMod: -0.2 },
+      { name: "Corner", airMod: 7, compMod: -0.06, intMod: 0.01, oobMod: 0.3 },
+      { name: "Post", airMod: 8, compMod: -0.07, intMod: 0.015, oobMod: -0.2 },
+      { name: "Go", airMod: 12, compMod: -0.12, intMod: 0.02, oobMod: 0.15 },
+      { name: "Screen", airMod: -6, compMod: 0.14, intMod: -0.012, oobMod: 0.2 }
+    ],
+    TE: [
+      { name: "Flat", airMod: -4, compMod: 0.11, intMod: -0.01, oobMod: 0.25 },
+      { name: "Hitch", airMod: -1, compMod: 0.07, intMod: -0.005, oobMod: 0.0 },
+      { name: "Out", airMod: 1, compMod: 0.02, intMod: 0.005, oobMod: 0.3 },
+      { name: "Crosser", airMod: 2, compMod: 0.04, intMod: 0.005, oobMod: -0.15 },
+      { name: "Dig", airMod: 4, compMod: -0.02, intMod: 0.008, oobMod: -0.15 },
+      { name: "Seam", airMod: 8, compMod: -0.06, intMod: 0.015, oobMod: -0.2 }
+    ],
+    RB: [
+      { name: "Flat", airMod: -5, compMod: 0.13, intMod: -0.012, oobMod: 0.3 },
+      { name: "Angle", airMod: -2, compMod: 0.08, intMod: -0.005, oobMod: -0.1 },
+      { name: "Screen", airMod: -6, compMod: 0.12, intMod: -0.01, oobMod: 0.18 },
+      { name: "Wheel", airMod: 7, compMod: -0.06, intMod: 0.01, oobMod: 0.32 }
+    ]
+  };
+
+  const DEFENSE_PLAYS = [
+    { id: "base", name: "Cover 3 (Base)", look: "Cover 3", desc: "Balanced 4-man rush · Solid vs run & pass" },
+    { id: "blitz", name: "Zone Blitz (5-Man)", look: "Zone Blitz", desc: "High sack rate · Vulnerable to quick passes" },
+    { id: "zero_blitz", name: "Cover 0 Blitz", look: "Cover 0 Blitz", desc: "Max heat · Huge sack or huge TD" },
+    { id: "loaded", name: "Loaded Box (8-Man)", look: "Loaded Box", desc: "Stuffs the run · Vulnerable to PA & deep shots" },
+    { id: "nickel", name: "Nickel (Cover 2)", look: "Nickel Cover 2", desc: "Takes away flats & slants · Open deep middle" },
+    { id: "sideline", name: "Sideline Cloud", look: "Sideline Cloud", desc: "Denies out-of-bounds catches · Soft middle" },
+    { id: "dime", name: "Cover 4 (Soft Shell)", look: "Cover 4 Shell", desc: "Limits explosive plays · Gives up runs/checkdowns" },
+    { id: "prevent", name: "Prevent (3-Deep)", look: "Prevent", desc: "Guards end zone & sidelines · Soft underneath" }
+  ];
+
+  const DEF_ROSTER_TEMPLATE = [
+    { pos: "DE", num: 97, label: "EDGE" },
+    { pos: "DT", num: 98, label: "DT" },
+    { pos: "DT", num: 91, label: "NT" },
+    { pos: "DE", num: 55, label: "EDGE" },
+    { pos: "OLB", num: 53, label: "WLB" },
+    { pos: "MLB", num: 54, label: "MLB" },
+    { pos: "OLB", num: 58, label: "SLB" },
+    { pos: "CB1", num: 27, label: "CB1" },
+    { pos: "CB2", num: 24, label: "CB2" },
+    { pos: "FS", num: 32, label: "FS" },
+    { pos: "SS", num: 21, label: "SS" }
+  ];
+
+  // -------------------- ACTIVE GAME STATE --------------------
+  let gameState = null;
+
+  function createGameState(scenario, mode = "daily", extra = {}) {
+    const rules = window.getRulebook(scenario.season, scenario.isPlayoffs);
+    const state = {
+      scenario,
+      rules,
+      mode,
+      dhLeg: extra.dhLeg || 1,
+      dhFirstScore: extra.dhFirstScore || 0,
+      survivorRun: extra.survivorRun || 0,
+
+      userScore: scenario.userScore,
+      oppScore: scenario.oppScore,
+      quarter: scenario.quarter || "Q4",
+      clock: scenario.clock,
+      clockRunning: false,
+      twoMinWarned: scenario.clock <= 120 || scenario.quarter === "OT",
+
+      possession: extra.startOnDefense ? "opp" : "user",
+      down: scenario.down,
+      toGo: scenario.toGo,
+      yardLine: scenario.yardLine,
+      userTO: scenario.userTO,
+      oppTO: scenario.oppTO,
+
+      inOT: scenario.quarter === "OT",
+      otPossessions: scenario.quarter === "OT" ? 1 : 0,
+
+      tempo: "huddle",
+      activeCat: "pass",
+      playAction: false,
+      sidelineFocus: false,
+      showRoutes: true,
+      selectedRecIdx: 0,
+      recRouteOverrides: scenario.receivers.map((_, i) => (i === 0 ? 2 : i === 1 ? 3 : 0)),
+      awaitingPAT: false,
+
+      defLook: "Cover 3",
+      defIntentNote: "",
+      bracketedRecIdx: -1,
+
+      dcMemory: {
+        passCount: 0,
+        runCount: 0,
+        deepCount: 0,
+        quickCount: 0,
+        sidelineCount: 0,
+        targetCounts: scenario.receivers.map(() => 0),
+        lastPlayId: null
+      },
+
+      snaps: [],
+      tendencies: { pass: 0, run: 0, deep: 0, hurry: 0, fourthGo: 0, trick: 0 },
+      startWP: 0.5,
+      currentWP: 0.5,
+      finished: false,
+      won: false
+    };
+
+    updateDefensiveReaction(state);
+    state.startWP = estimateWinProb(state);
+    state.currentWP = state.startWP;
+    return state;
+  }
+
+  // -------------------- REALISTIC DEFENSIVE COORDINATOR AI --------------------
+  function updateDefensiveReaction(s) {
+    const diff = s.userScore - s.oppScore;
+    const mem = s.dcMemory;
+    const totalPlays = mem.passCount + mem.runCount;
+    const fgDist = 100 - s.yardLine + 17;
+
+    s.bracketedRecIdx = -1;
+    let maxTargets = 0;
+    let hotIdx = -1;
+    mem.targetCounts.forEach((cnt, i) => {
+      if (cnt > maxTargets) {
+        maxTargets = cnt;
+        hotIdx = i;
+      }
     });
-    renderGame();
-    return;
+    if (maxTargets >= (s.mode === "boss" ? 2 : 3) && hotIdx >= 0) {
+      s.bracketedRecIdx = hotIdx;
+    }
+
+    if (s.yardLine >= 96) {
+      s.defLook = s.toGo <= 2 ? "Goal Line" : (Math.random() < 0.55 ? "Cover 0 Blitz" : "Goal Line");
+      s.defIntentNote = "Defense tightens into Goal Line / press coverage.";
+      return;
+    }
+    if (diff < 0 && s.clock <= 16 && fgDist > 58) {
+      s.defLook = "Prevent";
+      s.defIntentNote = "Prevent shell guarding the end zone and boundary.";
+      return;
+    }
+    if (diff <= 0 && s.clock <= 75 && s.userTO === 0 && s.yardLine < 80) {
+      s.defLook = Math.random() < 0.72 ? "Sideline Cloud" : "Prevent";
+      s.defIntentNote = "Defense sits on the sidelines to keep you inbounds and bleed the clock.";
+      return;
+    }
+    if (diff > 0 && s.clock <= 150) {
+      s.defLook = s.toGo <= 3 ? "Loaded Box" : (Math.random() < 0.75 ? "Loaded Box" : "Zone Blitz");
+      s.defIntentNote = "Defense loads the box to stuff the run and force a throw.";
+      return;
+    }
+    if (s.down >= 3 && s.toGo <= 2) {
+      s.defLook = Math.random() < 0.65 ? "Loaded Box" : "Cover 0 Blitz";
+      s.defIntentNote = "Heavy box & press look for short-yardage stop.";
+      return;
+    }
+    if (s.down >= 3 && s.toGo >= 9) {
+      const r = Math.random();
+      s.defLook = r < 0.45 ? "Cover 4 Shell" : r < 0.75 ? "Nickel Cover 2" : "Zone Blitz";
+      s.defIntentNote = "Sticks defense protecting the first-down marker.";
+      return;
+    }
+
+    if (totalPlays >= 2) {
+      const runRatio = mem.runCount / totalPlays;
+      const passRatio = mem.passCount / totalPlays;
+      const reactChance = s.mode === "boss" ? 0.85 : 0.55;
+
+      if (Math.random() < reactChance) {
+        if (runRatio >= 0.58) {
+          s.defLook = "Loaded Box";
+          s.defIntentNote = s.mode === "boss" ? "The Ghost stacks the box vs your run script." : "DC brings a safety into the box vs your run game.";
+          return;
+        }
+        if (mem.deepCount >= 2) {
+          s.defLook = "Cover 4 Shell";
+          s.defIntentNote = s.mode === "boss" ? "The Ghost drops into a 2-high shell vs deep shots." : "Safeties deepen to take away vertical routes.";
+          return;
+        }
+        if (mem.sidelineCount >= 2) {
+          s.defLook = "Sideline Cloud";
+          s.defIntentNote = "Corners widen to jump your sideline routes.";
+          return;
+        }
+        if (mem.quickCount >= 2 && passRatio >= 0.7) {
+          s.defLook = "Nickel Cover 2";
+          s.defIntentNote = "Nickel package jumping quick underneath throws.";
+          return;
+        }
+        if (passRatio >= 0.78 && s.down >= 2) {
+          s.defLook = "Zone Blitz";
+          s.defIntentNote = "DC brings 5-man pressure against your pass-heavy attack.";
+          return;
+        }
+      }
+    }
+
+    const baseLooks = diff < 0 && s.clock <= 120
+      ? ["Cover 4 Shell", "Nickel Cover 2", "Cover 3", "Sideline Cloud", "Zone Blitz"]
+      : ["Cover 3", "Nickel Cover 2", "Cover 4 Shell", "Loaded Box", "Zone Blitz"];
+    s.defLook = baseLooks[Math.floor(Math.random() * baseLooks.length)];
+    s.defIntentNote = "";
   }
 
-  if (action === "spike") {
-    if (s.possession !== "user" || !s.clockRunning || s.down >= 4) return;
-    const wpBefore = s.currentWP;
-    s.clock = Math.max(0, s.clock - 3);
-    s.down += 1;
-    s.clockRunning = false;
-    s.currentWP = estimateWinProb(s);
-    const needed = s.userScore <= s.oppScore && s.userTO === 0 && s.clock < 45;
-    logSnap(s, {
-      callName: "Spike",
-      ydHead: "SPIKE · 0 YDS",
-      grade: needed ? "Optimal" : "Risky",
-      symbol: needed ? "✓" : "!",
-      color: needed ? "green" : "orange",
-      emoji: needed ? "🟩" : "🟧",
-      pts: needed ? 100 : 65,
-      wpBefore,
-      wpAfter: s.currentWP,
-      wpLoss: needed ? 0 : 0.06,
-      bestPlayName: needed ? "Spike" : "Hurry-Up Pass",
-      nflFreq: needed ? 68 : 14,
-      text: `${shortName(s.scenario.qb)} spikes the ball to stop the clock at ${formatClock(s.clock)}.`
-    });
-    checkEndOrTurnover(s);
-    renderGame();
-    return;
+  function getReceiverMatchup(s, recIdx) {
+    const rec = s.scenario.receivers[recIdx];
+    if (!rec) return 0;
+    const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
+    const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+    const route = routes[s.recRouteOverrides[recIdx] || 0] || routes[0];
+
+    let score = ((rec.rating || 85) - 85) / 14;
+    if (s.defLook === "Loaded Box" || s.defLook === "Goal Line" || s.defLook === "Cover 0 Blitz") {
+      if (["Go", "Post", "Corner", "Seam", "Slant", "Wheel"].includes(route.name)) score += 0.55;
+      if (["Screen", "Flat"].includes(route.name)) score += 0.2;
+    } else if (s.defLook === "Prevent" || s.defLook === "Cover 4 Shell") {
+      if (["Go", "Post", "Corner", "Seam"].includes(route.name)) score -= 0.65;
+      if (["Hitch", "Flat", "Dig", "Out", "Angle", "Crosser"].includes(route.name)) score += 0.45;
+    } else if (s.defLook === "Sideline Cloud") {
+      if (["Out", "Corner", "Flat", "Wheel"].includes(route.name)) score -= 0.7;
+      if (["Dig", "Seam", "Post", "Slant", "Crosser"].includes(route.name)) score += 0.5;
+    } else if (s.defLook === "Nickel Cover 2") {
+      if (["Flat", "Screen", "Slant", "Out"].includes(route.name)) score -= 0.45;
+      if (["Seam", "Post", "Corner", "Dig"].includes(route.name)) score += 0.45;
+    } else if (s.defLook === "Zone Blitz") {
+      if (["Slant", "Hitch", "Flat", "Screen", "Crosser"].includes(route.name)) score += 0.5;
+      if (["Go", "Post", "Corner"].includes(route.name)) score -= 0.4;
+    }
+
+    if (s.bracketedRecIdx === recIdx) score -= 0.75;
+    return Math.max(-1, Math.min(1, score));
   }
 
-  if (action === "kneel") {
-    if (s.possession !== "user") return;
-    const wpBefore = s.currentWP;
-    const oppUsesTO = s.oppTO > 0 && s.userScore > s.oppScore && s.clock > 5;
-    let timeLost = 2;
-    let note = "";
-    if (oppUsesTO) {
-      s.oppTO -= 1;
-      s.clockRunning = false;
-      note = ` ${s.scenario.oppTeam} calls timeout (${s.oppTO} left).`;
+  function matchupColor(score) {
+    if (score >= 0.32) return "#22c55e";
+    if (score >= -0.22) return "#eab308";
+    return "#ef4444";
+  }
+
+  // -------------------- WIN PROBABILITY & GRADING ENGINE --------------------
+  function estimateWinProb(s) {
+    const diff = s.userScore - s.oppScore;
+    const t = Math.max(0, s.clock);
+
+    if (t <= 0 && !s.awaitingPAT) {
+      if (diff > 0) return 1;
+      if (diff < 0) return 0;
+      return 0.5;
+    }
+
+    const timeWeight = Math.max(0.18, Math.sqrt(t / 300));
+    let z = diff / (3.8 * timeWeight);
+
+    const posSign = s.possession === "user" ? 1 : -1;
+    const fgDist = 100 - s.yardLine + 17;
+    const inFGRange = fgDist <= (s.scenario.kickerRange || 54);
+
+    let fieldBonus = ((s.yardLine - 25) / 75) * 1.15;
+    if (inFGRange && Math.abs(diff) <= 3) fieldBonus += 0.55;
+    if (s.down === 4 && s.toGo > 3 && !inFGRange) fieldBonus -= 0.55;
+    if (s.down === 3 && s.toGo >= 10) fieldBonus -= 0.25;
+
+    const toVal = ((s.userTO - s.oppTO) * 0.14) * (t < 150 ? 1.3 : 0.6);
+    if (diff === 0 && t < 30 && s.rules.otBothPossess) z += 0.05 * posSign;
+
+    z += posSign * (0.45 + fieldBonus) + toVal;
+    return Math.max(0.01, Math.min(0.99, 1 / (1 + Math.exp(-z))));
+  }
+
+  function fgMakeProbability(dist, range) {
+    if (dist <= 30) return 0.98;
+    if (dist <= 40) return 0.91;
+    if (dist <= 48) return 0.80;
+    if (dist <= range) return 0.68;
+    if (dist <= range + 5) return 0.44;
+    if (dist <= range + 10) return 0.18;
+    return 0.04;
+  }
+
+  function getTempoRunoff(tempo) {
+    if (tempo === "hurry") return Math.floor(8 + Math.random() * 5);
+    if (tempo === "milk") return Math.floor(33 + Math.random() * 7);
+    return Math.floor(19 + Math.random() * 8);
+  }
+
+  function evaluatePlayEV(s, play) {
+    const diff = s.userScore - s.oppScore;
+    const fgDist = 100 - s.yardLine + 17;
+    const kickerRange = s.scenario.kickerRange || 54;
+
+    if (play.id === "field_goal") {
+      const makeProb = fgMakeProbability(fgDist, kickerRange);
+      if (diff < -3 && s.clock < 45) return Math.max(0.01, s.currentWP - 0.25);
+      if (diff > 0 && s.down < 4 && s.clock > 25) return Math.max(0.05, s.currentWP - 0.08);
+      const simMake = { ...s, userScore: s.userScore + 3, possession: "opp", yardLine: s.rules.touchbackSpot, clock: Math.max(0, s.clock - 6) };
+      const simMiss = { ...s, possession: "opp", yardLine: Math.max(20, 100 - (s.yardLine - 7)), clock: Math.max(0, s.clock - 6) };
+      return makeProb * estimateWinProb(simMake) + (1 - makeProb) * estimateWinProb(simMiss);
+    }
+
+    if (play.id === "punt") {
+      if (diff < 0 && s.clock < 110) return Math.max(0.01, s.currentWP - 0.30);
+      if (s.down < 4) return 0.02;
+      const oppSpot = Math.max(10, Math.min(80, 100 - (s.yardLine + 42)));
+      const simPunt = { ...s, possession: "opp", yardLine: oppSpot, down: 1, toGo: 10, clock: Math.max(0, s.clock - 8) };
+      return estimateWinProb(simPunt);
+    }
+
+    if (play.id === "onside_kick") {
+      return s.rules.onsideProb * 0.45 + (1 - s.rules.onsideProb) * 0.05;
+    }
+
+    const lookMatch = (play.beats || []).includes(s.defLook) ? 1.18 : (play.weak || []).includes(s.defLook) ? 0.78 : 1.0;
+    let expectedYds = 0;
+    let turnoverProb = 0.02;
+
+    if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
+      expectedYds = (play.avgYds || 4) * lookMatch;
+      turnoverProb = play.fumble || 0.012;
     } else {
-      timeLost = Math.min(s.clock, 38);
-      s.clockRunning = true;
+      const comp = Math.min(0.88, Math.max(0.10, (play.comp || 0.6) * lookMatch));
+      expectedYds = comp * ((play.airYds || 8) + (play.yac || 3)) - (play.sackRate || 0.05) * 6;
+      turnoverProb = (play.intRate || 0.03) * (lookMatch < 1 ? 1.35 : 0.85);
     }
-    s.clock = Math.max(0, s.clock - timeLost);
-    s.yardLine = Math.max(1, s.yardLine - 1);
-    s.down += 1;
-    s.toGo += 1;
-    s.currentWP = estimateWinProb(s);
 
-    const smart = s.userScore > s.oppScore && s.clock < 130;
-    logSnap(s, {
-      callName: "QB Kneel",
-      ydHead: "-1 YARD · KNEEL",
-      grade: smart ? "Optimal" : "Costly",
-      symbol: smart ? "✓" : "!",
-      color: smart ? "green" : "red",
-      emoji: smart ? "🟩" : "🟥",
-      pts: smart ? 100 : 25,
-      wpBefore,
-      wpAfter: s.currentWP,
-      wpLoss: smart ? 0 : 0.18,
-      bestPlayName: smart ? "QB Kneel" : "Quick Pass",
-      nflFreq: smart ? 96 : 2,
-      text: `${shortName(s.scenario.qb)} takes a knee for -1 yd.${note}`
+    const runoff = s.clockRunning ? getTempoRunoff(s.tempo) : 0;
+    const nextClock = Math.max(0, s.clock - ((play.time || 6) + runoff));
+
+    let clockPenalty = 0;
+    if (diff < 0 && s.clock < 45 && s.userTO === 0 && (play.oob || 0.1) < 0.25 && play.cat === "run") clockPenalty = 0.12;
+    if (diff > 0 && s.oppTO === 0 && s.clock <= (4 - s.down + 1) * 38 && play.cat === "pass") clockPenalty = 0.14;
+
+    const nextYd = Math.min(100, Math.max(1, s.yardLine + expectedYds));
+    const converted = expectedYds >= s.toGo;
+    let simNext;
+
+    if (nextYd >= 100) {
+      simNext = { ...s, userScore: s.userScore + 7, possession: "opp", yardLine: s.rules.touchbackSpot, clock: nextClock };
+    } else if (s.down === 4 && !converted) {
+      simNext = { ...s, possession: "opp", yardLine: 100 - nextYd, down: 1, toGo: 10, clock: nextClock };
+    } else {
+      simNext = {
+        ...s,
+        yardLine: nextYd,
+        down: converted ? 1 : s.down + 1,
+        toGo: converted ? Math.min(10, 100 - nextYd) : Math.max(1, s.toGo - expectedYds),
+        clock: nextClock
+      };
+    }
+
+    const simTO = { ...s, possession: "opp", yardLine: Math.max(20, 100 - nextYd), down: 1, toGo: 10, clock: nextClock };
+    return Math.max(0.01, Math.min(0.99, (1 - turnoverProb) * estimateWinProb(simNext) + turnoverProb * estimateWinProb(simTO) - clockPenalty));
+  }
+
+  function gradeDecision(s, chosenPlay) {
+    const candidates = OFFENSE_PLAYS.filter((p) => {
+      if (p.id === "onside_kick") return false;
+      if (p.id === "punt" && s.down < 4) return false;
+      if (p.id === "field_goal" && (100 - s.yardLine + 17) > (s.scenario.kickerRange || 54) + 6) return false;
+      return true;
     });
-    checkEndOrTurnover(s);
-    renderGame();
-  }
-}
 
-// -------------------- OFFENSIVE SNAP RESOLUTION --------------------
-function callOffensePlay(playId) {
-  const s = gameState;
-  if (!s || s.finished || s.awaitingPAT || s.possession !== "user") return;
-
-  const play = OFFENSE_PLAYS.find((p) => p.id === playId);
-  if (!play) return;
-
-  if (play.id === "onside_kick" && s.rules.onsideRequiresDeclare && s.rules.season === 2024 && s.userScore >= s.oppScore) {
-    alert("2024 NFL Rule: You can only declare an onside kick in Q4 while trailing.");
-    return;
-  }
-
-  const wpBefore = s.currentWP;
-  const grading = gradeDecision(s, play);
-
-  // Update DC tendency memory
-  if (play.cat === "pass" || play.cat === "rpo") {
-    s.tendencies.pass++;
-    s.dcMemory.passCount++;
-    s.dcMemory.targetCounts[s.selectedRecIdx] = (s.dcMemory.targetCounts[s.selectedRecIdx] || 0) + 1;
-    if ((play.airYds || 0) >= 16) { s.tendencies.deep++; s.dcMemory.deepCount++; }
-    if ((play.airYds || 0) <= 8) s.dcMemory.quickCount++;
-    if (s.sidelineFocus || (play.oob || 0) >= 0.6) s.dcMemory.sidelineCount++;
-  } else if (play.cat === "run") {
-    s.tendencies.run++;
-    s.dcMemory.runCount++;
-  }
-  if (play.cat === "trick") s.tendencies.trick++;
-  if (s.tempo === "hurry") s.tendencies.hurry++;
-  if (s.down === 4 && play.cat !== "special") s.tendencies.fourthGo++;
-
-  // Clock runoff if running
-  if (s.clockRunning) {
-    const runoff = getTempoRunoff(s.tempo);
-    const prevClock = s.clock;
-    s.clock = Math.max(0, s.clock - runoff);
-
-    if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
-      s.clock = 120;
-      s.twoMinWarned = true;
-      s.clockRunning = false;
+    let bestEV = -1;
+    let bestPlay = candidates[0];
+    for (const c of candidates) {
+      const ev = evaluatePlayEV(s, c);
+      if (ev > bestEV) {
+        bestEV = ev;
+        bestPlay = c;
+      }
     }
-    if (s.clock === 0) {
+
+    const chosenEV = evaluatePlayEV(s, chosenPlay);
+    const wpLoss = Math.max(0, bestEV - chosenEV);
+    const nflFreq = Math.min(62, Math.max(8, Math.round(38 - wpLoss * 190)));
+
+    let grade = "Optimal", symbol = "✓", color = "green", emoji = "🟩", pts = 100;
+    if (wpLoss > 0.11) {
+      grade = "Costly"; symbol = "!"; color = "red"; emoji = "🟥"; pts = 38;
+    } else if (wpLoss > 0.055) {
+      grade = "Risky"; symbol = "!"; color = "orange"; emoji = "🟧"; pts = 66;
+    } else if (wpLoss > 0.022) {
+      grade = "Solid"; symbol = "≈"; color = "yellow"; emoji = "🟨"; pts = 86;
+    }
+
+    return { grade, symbol, color, emoji, pts, wpLoss, bestPlayName: bestPlay.name, nflFreq };
+  }
+
+  // -------------------- CLOCK ACTIONS --------------------
+  function handleClockAction(action) {
+    const s = gameState;
+    if (!s || s.finished || s.awaitingPAT) return;
+
+    if (action === "timeout") {
+      if (s.userTO <= 0) return;
+      s.userTO -= 1;
+      s.clockRunning = false;
+      const wpBefore = s.currentWP;
+      s.currentWP = estimateWinProb(s);
       logSnap(s, {
-        callName: play.name,
-        ydHead: "TIME EXPIRED",
-        ...grading,
+        callName: "Timeout",
+        ydHead: "TIMEOUT",
+        grade: "Optimal",
+        symbol: "✓",
+        color: "green",
+        emoji: "🟩",
+        pts: 95,
         wpBefore,
-        wpAfter: estimateWinProb(s),
-        text: "Clock hit 0:00 before the ball could be snapped."
+        wpAfter: s.currentWP,
+        wpLoss: 0,
+        bestPlayName: "Timeout",
+        nflFreq: 74,
+        text: `${s.scenario.userTeam} burns a timeout (${s.userTO} remaining). Clock stops at ${formatClock(s.clock)}.`
+      });
+      renderGame();
+      return;
+    }
+
+    if (action === "spike") {
+      if (s.possession !== "user" || !s.clockRunning || s.down >= 4) return;
+      const wpBefore = s.currentWP;
+      s.clock = Math.max(0, s.clock - 3);
+      s.down += 1;
+      s.clockRunning = false;
+      s.currentWP = estimateWinProb(s);
+      const needed = s.userScore <= s.oppScore && s.userTO === 0 && s.clock < 45;
+      logSnap(s, {
+        callName: "Spike",
+        ydHead: "SPIKE · 0 YDS",
+        grade: needed ? "Optimal" : "Risky",
+        symbol: needed ? "✓" : "!",
+        color: needed ? "green" : "orange",
+        emoji: needed ? "🟩" : "🟧",
+        pts: needed ? 100 : 65,
+        wpBefore,
+        wpAfter: s.currentWP,
+        wpLoss: needed ? 0 : 0.06,
+        bestPlayName: needed ? "Spike" : "Hurry-Up Pass",
+        nflFreq: needed ? 68 : 14,
+        text: `${shortName(s.scenario.qb)} spikes the ball to stop the clock at ${formatClock(s.clock)}.`
       });
       checkEndOrTurnover(s);
       renderGame();
       return;
     }
-  }
 
-  // Field Goal
-  if (play.id === "field_goal") {
-    const dist = 100 - s.yardLine + 17;
-    const made = Math.random() < fgMakeProbability(dist, s.scenario.kickerRange || 54);
-    const startYd = s.yardLine;
-    s.clock = Math.max(0, s.clock - 5);
-    s.clockRunning = false;
-
-    if (made) {
-      s.userScore += 3;
-      const text = `${dist}-yard Field Goal is GOOD! (${s.scenario.userTeam} ${s.userScore}–${s.oppScore} ${s.scenario.oppTeam})`;
-      animateFieldPlay({ type: "fg", startYd, endYd: 100 });
-      handlePostScore(s, "FG", `GOOD · ${dist} YD FG`, text, grading, wpBefore);
-    } else {
-      const text = `${dist}-yard Field Goal is NO GOOD! Turnover on downs.`;
-      animateFieldPlay({ type: "fg", startYd, endYd: 100 });
-      s.possession = "opp";
-      s.yardLine = Math.max(20, 100 - (s.yardLine - 7));
-      s.down = 1;
-      s.toGo = 10;
+    if (action === "kneel") {
+      if (s.possession !== "user") return;
+      const wpBefore = s.currentWP;
+      const oppUsesTO = s.oppTO > 0 && s.userScore > s.oppScore && s.clock > 5;
+      let timeLost = 2;
+      let note = "";
+      if (oppUsesTO) {
+        s.oppTO -= 1;
+        s.clockRunning = false;
+        note = ` ${s.scenario.oppTeam} calls timeout (${s.oppTO} left).`;
+      } else {
+        timeLost = Math.min(s.clock, 38);
+        s.clockRunning = true;
+      }
+      s.clock = Math.max(0, s.clock - timeLost);
+      s.yardLine = Math.max(1, s.yardLine - 1);
+      s.down += 1;
+      s.toGo += 1;
       s.currentWP = estimateWinProb(s);
-      logSnap(s, { callName: `FG (${dist} yd)`, ydHead: "MISSED FG", ...grading, wpBefore, wpAfter: s.currentWP, text });
+
+      const smart = s.userScore > s.oppScore && s.clock < 130;
+      logSnap(s, {
+        callName: "QB Kneel",
+        ydHead: "-1 YARD · KNEEL",
+        grade: smart ? "Optimal" : "Costly",
+        symbol: smart ? "✓" : "!",
+        color: smart ? "green" : "red",
+        emoji: smart ? "🟩" : "🟥",
+        pts: smart ? 100 : 25,
+        wpBefore,
+        wpAfter: s.currentWP,
+        wpLoss: smart ? 0 : 0.18,
+        bestPlayName: smart ? "QB Kneel" : "Quick Pass",
+        nflFreq: smart ? 96 : 2,
+        text: `${shortName(s.scenario.qb)} takes a knee for -1 yd.${note}`
+      });
       checkEndOrTurnover(s);
-    }
-    renderGame();
-    return;
-  }
-
-  // Punt
-  if (play.id === "punt") {
-    const startYd = s.yardLine;
-    const puntYds = Math.round(41 + Math.random() * 14);
-    s.clock = Math.max(0, s.clock - 7);
-    s.clockRunning = false;
-    const land = s.yardLine + puntYds;
-    const oppSpot = land >= 100 ? 20 : 100 - land;
-    s.possession = "opp";
-    s.yardLine = oppSpot;
-    s.down = 1;
-    s.toGo = 10;
-    s.currentWP = estimateWinProb(s);
-    logSnap(s, {
-      callName: "Punt",
-      ydHead: `PUNT · ${puntYds} YDS`,
-      ...grading,
-      wpBefore,
-      wpAfter: s.currentWP,
-      text: `Punt travels ${puntYds} yards. ${s.scenario.oppTeam} starts at their own ${oppSpot}.`
-    });
-    animateFieldPlay({ type: "punt", startYd, endYd: Math.min(100, land) });
-    checkEndOrTurnover(s);
-    renderGame();
-    return;
-  }
-
-  // Scrimmage play simulation
-  const lookMatch = (play.beats || []).includes(s.defLook) ? 1.15 : (play.weak || []).includes(s.defLook) ? 0.78 : 1.0;
-  const repeatPenalty = s.dcMemory.lastPlayId === play.id ? (s.mode === "boss" ? 0.78 : 0.88) : 1.0;
-  s.dcMemory.lastPlayId = play.id;
-
-  const startYd = s.yardLine;
-  const playDuration = Math.min(s.clock, (play.time || 6) + Math.floor(Math.random() * 3));
-  const prevClock = s.clock;
-  s.clock = Math.max(0, s.clock - playDuration);
-
-  let hitTwoMin = false;
-  if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
-    s.clock = 120;
-    s.twoMinWarned = true;
-    hitTwoMin = true;
-  }
-
-  let text = "";
-  let ydHead = "0 YARDS";
-  let yardsGained = 0;
-  let isComplete = false;
-  let isTurnover = false;
-  let wentOOB = false;
-
-  if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
-    const runner = play.id === "qb_sneak" || play.id === "qb_keeper"
-      ? s.scenario.qb
-      : (s.scenario.receivers.find((r) => r.pos === "RB") || s.scenario.receivers[0]).name;
-
-    if (Math.random() < (play.fumble || 0.012)) {
-      isTurnover = true;
-      ydHead = "FUMBLE LOST";
-      text = `FUMBLE! ${shortName(runner)} loses the ball; ${s.scenario.oppTeam} recovers!`;
-    } else {
-      const raw = (play.avgYds || 4) * lookMatch * repeatPenalty + (Math.random() - 0.42) * (play.spread || 4);
-      yardsGained = Math.round(raw);
-      if (Math.random() < 0.08 * lookMatch) yardsGained += Math.round(6 + Math.random() * 10);
-      const oobBase = (play.oob || 0.1) + (s.sidelineFocus ? 0.14 : 0) - (s.defLook === "Sideline Cloud" ? 0.18 : 0);
-      wentOOB = Math.random() < Math.max(0.02, oobBase);
-      ydHead = `${yardsGained >= 0 ? "+" : ""}${yardsGained} YARDS`;
-      const oobPhrase = wentOOB ? "out of bounds, clock stopped" : (s.sidelineFocus ? "could not get out of bounds, clock running" : "tackled inbounds, clock running");
-      text = `${shortName(runner)} on ${play.name}: ${yardsGained} yards, ${oobPhrase}.`;
-    }
-  } else {
-    const rec = s.scenario.receivers[s.selectedRecIdx] || s.scenario.receivers[0];
-    const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
-    const routeList = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
-    const route = routeList[s.recRouteOverrides[s.selectedRecIdx] || 0] || routeList[0];
-    const matchupScore = getReceiverMatchup(s, s.selectedRecIdx);
-
-    const paBonus = s.playAction ? (s.defLook === "Loaded Box" ? 0.09 : -0.02) : 0;
-    const sackProb = Math.max(0.01, (play.sackRate || 0.05) * (s.defLook.includes("Blitz") ? 1.55 : 1) * (s.playAction ? 1.2 : 1));
-    const intProb = Math.max(0.008, ((play.intRate || 0.03) + route.intMod) * (matchupScore < -0.3 ? 1.45 : 0.85));
-    const compProb = Math.min(0.90, Math.max(0.10, ((play.comp || 0.62) + route.compMod + matchupScore * 0.11 + paBonus) * lookMatch * repeatPenalty));
-
-    const roll = Math.random();
-    if (roll < sackProb) {
-      yardsGained = -Math.round(5 + Math.random() * 5);
-      ydHead = `SACK · ${yardsGained} YDS`;
-      text = `${shortName(s.scenario.qb)} sacked for ${yardsGained} yards vs ${s.defLook}, clock running.`;
-    } else if (roll < sackProb + intProb) {
-      isTurnover = true;
-      ydHead = "INTERCEPTED";
-      text = `${shortName(s.scenario.qb)} looks for ${shortName(rec.name)} on a ${route.name.toLowerCase()} — INTERCEPTED by ${s.scenario.oppTeam}!`;
-    } else if (roll < sackProb + intProb + compProb) {
-      isComplete = true;
-      const air = Math.max(1, (play.airYds || 8) + route.airMod + Math.round((Math.random() - 0.45) * 6));
-      const yac = Math.max(0, Math.round((play.yac || 3) * (rec.speed / 88) * (Math.random() + 0.35)));
-      yardsGained = air + yac;
-      const sidelineDeny = (s.defLook === "Sideline Cloud" || s.defLook === "Prevent") ? 0.28 : 0;
-      const oobProb = Math.min(0.90, Math.max(0.04, (play.oob || 0.2) + route.oobMod + (s.sidelineFocus ? 0.22 : 0) - sidelineDeny));
-      wentOOB = Math.random() < oobProb;
-      ydHead = `+${yardsGained} YARDS`;
-      const oobPhrase = wentOOB ? "gets out of bounds, clock stopped" : "could not get out of bounds, clock running";
-      text = `${shortName(s.scenario.qb)} looks for ${shortName(rec.name)} on a ${route.name.toLowerCase()}: ${yardsGained} yards, ${oobPhrase}.`;
-    } else {
-      yardsGained = 0;
-      ydHead = "INCOMPLETE";
-      text = `${shortName(s.scenario.qb)} pass incomplete intended for ${shortName(rec.name)} (${route.name.toLowerCase()}) vs ${s.defLook}.`;
+      renderGame();
     }
   }
 
-  if (isTurnover) {
-    s.clockRunning = false;
-    s.possession = "opp";
-    s.yardLine = Math.max(20, 100 - Math.min(99, startYd + Math.max(0, yardsGained)));
-    s.down = 1;
-    s.toGo = 10;
-    s.currentWP = estimateWinProb(s);
-    logSnap(s, { callName: play.name, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
-    animateFieldPlay({ type: "turnover", startYd, endYd: Math.min(99, startYd + 8) });
-    checkEndOrTurnover(s);
-    renderGame();
-    return;
-  }
+  // -------------------- OFFENSIVE SNAP RESOLUTION --------------------
+  function callOffensePlay(playId) {
+    const s = gameState;
+    if (!s || s.finished || s.awaitingPAT || s.possession !== "user") return;
 
-  const newYd = Math.max(1, startYd + yardsGained);
+    const play = OFFENSE_PLAYS.find((p) => p.id === playId);
+    if (!play) return;
 
-  if (newYd >= 100) {
-    s.yardLine = 100;
-    s.userScore += 6;
-    s.clockRunning = false;
-    const tdText = `TOUCHDOWN ${s.scenario.userTeam}! ${text}`;
-    animateFieldPlay({ type: "td", startYd, endYd: 100 });
-
-    if ((s.inOT && s.userScore > s.oppScore && s.otPossessions >= 1) || (s.clock === 0 && s.userScore > s.oppScore)) {
-      s.currentWP = 1;
-      logSnap(s, { callName: play.name, ydHead: "WALK-OFF TD!", ...grading, wpBefore, wpAfter: 1, text: tdText });
-      finishDrive(true);
+    if (play.id === "onside_kick" && s.rules.onsideRequiresDeclare && s.rules.season === 2024 && s.userScore >= s.oppScore) {
+      alert("2024 NFL Rule: You can only declare an onside kick in Q4 while trailing.");
       return;
     }
 
-    s.awaitingPAT = true;
-    s.currentWP = estimateWinProb(s);
-    logSnap(s, { callName: play.name, ydHead: "TOUCHDOWN!", ...grading, wpBefore, wpAfter: s.currentWP, text: tdText });
-    renderGame();
-    return;
-  }
+    const wpBefore = s.currentWP;
+    const grading = gradeDecision(s, play);
 
-  s.yardLine = newYd;
-  if (yardsGained >= s.toGo) {
-    s.down = 1;
-    s.toGo = Math.min(10, 100 - s.yardLine);
-    ydHead += " · 1ST DOWN";
-  } else {
-    s.down += 1;
-    s.toGo = Math.max(1, s.toGo - yardsGained);
-  }
-
-  const incompletion = play.cat !== "run" && play.id !== "jet_sweep" && play.id !== "fake_kick" && !isComplete && yardsGained === 0;
-  if (incompletion || hitTwoMin || (wentOOB && s.clock <= s.rules.oobStopsClockUnder)) {
-    s.clockRunning = false;
-  } else {
-    s.clockRunning = true;
-  }
-  if (hitTwoMin) text += " (Two-Minute Warning)";
-
-  if (s.down > 4) {
-    s.possession = "opp";
-    s.yardLine = 100 - s.yardLine;
-    s.down = 1;
-    s.toGo = 10;
-    s.clockRunning = false;
-    ydHead = "TURNOVER ON DOWNS";
-    text += " Turnover on downs!";
-  } else {
-    updateDefensiveReaction(s);
-  }
-
-  s.currentWP = estimateWinProb(s);
-  logSnap(s, { callName: play.name, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
-  animateFieldPlay({ type: play.cat, startYd, endYd: newYd });
-
-  checkEndOrTurnover(s);
-  renderGame();
-}
-
-// -------------------- PAT / 2-PT & POST-SCORE --------------------
-function resolvePAT(choice) {
-  const s = gameState;
-  if (!s || !s.awaitingPAT) return;
-  s.awaitingPAT = false;
-
-  const wpBefore = s.currentWP;
-  let text = "";
-  let ydHead = "EXTRA POINT";
-
-  if (choice === "pat") {
-    const made = Math.random() < s.rules.patMakeProb;
-    if (made) {
-      s.userScore += 1;
-      ydHead = "PAT GOOD (+1)";
-      text = `${s.rules.patKickYards}-yard Extra Point (${s.rules.season} rule) is GOOD!`;
-    } else {
-      ydHead = "PAT MISSED";
-      text = `${s.rules.patKickYards}-yard Extra Point is MISSED!`;
+    if (play.cat === "pass" || play.cat === "rpo") {
+      s.tendencies.pass++;
+      s.dcMemory.passCount++;
+      s.dcMemory.targetCounts[s.selectedRecIdx] = (s.dcMemory.targetCounts[s.selectedRecIdx] || 0) + 1;
+      if ((play.airYds || 0) >= 16) { s.tendencies.deep++; s.dcMemory.deepCount++; }
+      if ((play.airYds || 0) <= 8) s.dcMemory.quickCount++;
+      if (s.sidelineFocus || (play.oob || 0) >= 0.6) s.dcMemory.sidelineCount++;
+    } else if (play.cat === "run") {
+      s.tendencies.run++;
+      s.dcMemory.runCount++;
     }
-  } else {
-    const prob = choice === "2pt_pass" ? 0.49 : 0.46;
-    if (Math.random() < prob) {
-      s.userScore += 2;
-      ydHead = "2-PT GOOD (+2)";
-      text = `2-Point Conversion (${choice === "2pt_pass" ? "Pass" : "Run"}) is GOOD!`;
-    } else if (s.rules.defCanReturn2Pt && Math.random() < 0.03) {
-      s.oppScore += 2;
-      ydHead = "DEF 2-PT RETURN";
-      text = `2-Point Try INTERCEPTED & returned for 2 points (${s.rules.season} rule)!`;
-    } else {
-      ydHead = "2-PT FAILED";
-      text = "2-Point Conversion FAILED!";
+    if (play.cat === "trick") s.tendencies.trick++;
+    if (s.tempo === "hurry") s.tendencies.hurry++;
+    if (s.down === 4 && play.cat !== "special") s.tendencies.fourthGo++;
+
+    if (s.clockRunning) {
+      const runoff = getTempoRunoff(s.tempo);
+      const prevClock = s.clock;
+      s.clock = Math.max(0, s.clock - runoff);
+
+      if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
+        s.clock = 120;
+        s.twoMinWarned = true;
+        s.clockRunning = false;
+      }
+      if (s.clock === 0) {
+        logSnap(s, {
+          callName: play.name,
+          ydHead: "TIME EXPIRED",
+          ...grading,
+          wpBefore,
+          wpAfter: estimateWinProb(s),
+          text: "Clock hit 0:00 before the ball could be snapped."
+        });
+        checkEndOrTurnover(s);
+        renderGame();
+        return;
+      }
     }
-  }
 
-  const diffAfter = s.userScore - s.oppScore;
-  const smart = (choice === "pat" && Math.abs(diffAfter) !== 2) || (choice !== "pat" && (diffAfter === 0 || diffAfter === -1 || diffAfter === 2));
-  const grading = {
-    grade: smart ? "Optimal" : "Solid",
-    symbol: smart ? "✓" : "≈",
-    color: smart ? "green" : "yellow",
-    emoji: smart ? "🟩" : "🟨",
-    pts: smart ? 100 : 82,
-    wpLoss: smart ? 0 : 0.03,
-    bestPlayName: smart ? (choice === "pat" ? "Extra Point" : "2-Pt Conversion") : "Extra Point",
-    nflFreq: smart ? 82 : 18
-  };
+    if (play.id === "field_goal") {
+      const dist = 100 - s.yardLine + 17;
+      const made = Math.random() < fgMakeProbability(dist, s.scenario.kickerRange || 54);
+      const startYd = s.yardLine;
+      s.clock = Math.max(0, s.clock - 5);
+      s.clockRunning = false;
 
-  handlePostScore(s, "TD", ydHead, text, grading, wpBefore);
-  renderGame();
-}
+      if (made) {
+        s.userScore += 3;
+        const text = `${dist}-yard Field Goal is GOOD! (${s.scenario.userTeam} ${s.userScore}–${s.oppScore} ${s.scenario.oppTeam})`;
+        animateFieldPlay({ type: "fg", startYd, endYd: 100 });
+        handlePostScore(s, "FG", `GOOD · ${dist} YD FG`, text, grading, wpBefore);
+      } else {
+        const text = `${dist}-yard Field Goal is NO GOOD! Turnover on downs.`;
+        animateFieldPlay({ type: "fg", startYd, endYd: 100 });
+        s.possession = "opp";
+        s.yardLine = Math.max(20, 100 - (s.yardLine - 7));
+        s.down = 1;
+        s.toGo = 10;
+        s.currentWP = estimateWinProb(s);
+        logSnap(s, { callName: `FG (${dist} yd)`, ydHead: "MISSED FG", ...grading, wpBefore, wpAfter: s.currentWP, text });
+        checkEndOrTurnover(s);
+      }
+      renderGame();
+      return;
+    }
 
-function handlePostScore(s, scoreType, ydHead, text, grading, wpBefore) {
-  if (s.clock <= 0) {
-    s.currentWP = estimateWinProb(s);
-    logSnap(s, { callName: scoreType, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
-    checkEndOrTurnover(s);
-    return;
-  }
+    if (play.id === "punt") {
+      const startYd = s.yardLine;
+      const puntYds = Math.round(41 + Math.random() * 14);
+      s.clock = Math.max(0, s.clock - 7);
+      s.clockRunning = false;
+      const land = s.yardLine + puntYds;
+      const oppSpot = land >= 100 ? 20 : 100 - land;
+      s.possession = "opp";
+      s.yardLine = oppSpot;
+      s.down = 1;
+      s.toGo = 10;
+      s.currentWP = estimateWinProb(s);
+      logSnap(s, {
+        callName: "Punt",
+        ydHead: `PUNT · ${puntYds} YDS`,
+        ...grading,
+        wpBefore,
+        wpAfter: s.currentWP,
+        text: `Punt travels ${puntYds} yards. ${s.scenario.oppTeam} starts at their own ${oppSpot}.`
+      });
+      animateFieldPlay({ type: "punt", startYd, endYd: Math.min(100, land) });
+      checkEndOrTurnover(s);
+      renderGame();
+      return;
+    }
 
-  const ko = s.rules.simulateKickoff();
-  s.possession = "opp";
-  s.yardLine = ko.spot;
-  s.down = 1;
-  s.toGo = 10;
-  s.clockRunning = false;
-  s.currentWP = estimateWinProb(s);
+    const lookMatch = (play.beats || []).includes(s.defLook) ? 1.15 : (play.weak || []).includes(s.defLook) ? 0.78 : 1.0;
+    const repeatPenalty = s.dcMemory.lastPlayId === play.id ? (s.mode === "boss" ? 0.78 : 0.88) : 1.0;
+    s.dcMemory.lastPlayId = play.id;
 
-  logSnap(s, {
-    callName: scoreType,
-    ydHead,
-    ...grading,
-    wpBefore,
-    wpAfter: s.currentWP,
-    text: `${text} ${ko.text}`
-  });
-}
+    const startYd = s.yardLine;
+    const playDuration = Math.min(s.clock, (play.time || 6) + Math.floor(Math.random() * 3));
+    const prevClock = s.clock;
+    s.clock = Math.max(0, s.clock - playDuration);
 
-// -------------------- DEFENSE PLAY CALLING --------------------
-function callDefensePlay(defId) {
-  const s = gameState;
-  if (!s || s.finished || s.possession !== "opp") return;
+    let hitTwoMin = false;
+    if (!s.twoMinWarned && prevClock > 120 && s.clock <= 120) {
+      s.clock = 120;
+      s.twoMinWarned = true;
+      hitTwoMin = true;
+    }
 
-  const def = DEFENSE_PLAYS.find((d) => d.id === defId) || DEFENSE_PLAYS[0];
-  s.defLook = def.look;
-  const wpBefore = s.currentWP;
-  const oppDiff = s.oppScore - s.userScore;
-  const fgDist = 100 - s.yardLine + 17;
+    let text = "";
+    let ydHead = "0 YARDS";
+    let yardsGained = 0;
+    let isComplete = false;
+    let isTurnover = false;
+    let wentOOB = false;
 
-  if (oppDiff > 0 && s.userTO === 0 && s.clock <= 110) {
-    s.clock = Math.max(0, s.clock - Math.min(s.clock, 38));
-    s.down += 1;
-    logSnap(s, {
-      callName: `DEF: ${def.name}`,
-      ydHead: "OPP KNEEL",
-      grade: "Solid",
-      symbol: "≈",
-      color: "yellow",
-      emoji: "🟨",
-      pts: 85,
-      wpBefore,
-      wpAfter: estimateWinProb(s),
-      wpLoss: 0,
-      bestPlayName: def.name,
-      nflFreq: 50,
-      text: `${s.scenario.oppTeam} kneels to drain the clock (${formatClock(s.clock)}).`
-    });
-    checkEndOrTurnover(s);
-    renderGame();
-    return;
-  }
+    if (play.cat === "run" || play.id === "jet_sweep" || play.id === "fake_kick") {
+      const runner = play.id === "qb_sneak" || play.id === "qb_keeper"
+        ? s.scenario.qb
+        : (s.scenario.receivers.find((r) => r.pos === "RB") || s.scenario.receivers[0]).name;
 
-  if ((s.down === 4 || s.clock <= 8) && fgDist <= 54 && oppDiff <= 0 && oppDiff >= -3) {
-    const made = Math.random() < fgMakeProbability(fgDist, 54);
-    s.clock = Math.max(0, s.clock - 5);
-    if (made) {
-      s.oppScore += 3;
-      const ko = s.rules.simulateKickoff();
-      s.possession = "user";
-      s.yardLine = ko.spot;
+      if (Math.random() < (play.fumble || 0.012)) {
+        isTurnover = true;
+        ydHead = "FUMBLE LOST";
+        text = `FUMBLE! ${shortName(runner)} loses the ball; ${s.scenario.oppTeam} recovers!`;
+      } else {
+        const raw = (play.avgYds || 4) * lookMatch * repeatPenalty + (Math.random() - 0.42) * (play.spread || 4);
+        yardsGained = Math.round(raw);
+        if (Math.random() < 0.08 * lookMatch) yardsGained += Math.round(6 + Math.random() * 10);
+        const oobBase = (play.oob || 0.1) + (s.sidelineFocus ? 0.14 : 0) - (s.defLook === "Sideline Cloud" ? 0.18 : 0);
+        wentOOB = Math.random() < Math.max(0.02, oobBase);
+        ydHead = `${yardsGained >= 0 ? "+" : ""}${yardsGained} YARDS`;
+        const oobPhrase = wentOOB ? "out of bounds, clock stopped" : (s.sidelineFocus ? "could not get out of bounds, clock running" : "tackled inbounds, clock running");
+        text = `${shortName(runner)} on ${play.name}: ${yardsGained} yards, ${oobPhrase}.`;
+      }
+    } else {
+      const rec = s.scenario.receivers[s.selectedRecIdx] || s.scenario.receivers[0];
+      const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
+      const routeList = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+      const route = routeList[s.recRouteOverrides[s.selectedRecIdx] || 0] || routeList[0];
+      const matchupScore = getReceiverMatchup(s, s.selectedRecIdx);
+
+      const paBonus = s.playAction ? (s.defLook === "Loaded Box" ? 0.09 : -0.02) : 0;
+      const sackProb = Math.max(0.01, (play.sackRate || 0.05) * (s.defLook.includes("Blitz") ? 1.55 : 1) * (s.playAction ? 1.2 : 1));
+      const intProb = Math.max(0.008, ((play.intRate || 0.03) + route.intMod) * (matchupScore < -0.3 ? 1.45 : 0.85));
+      const compProb = Math.min(0.90, Math.max(0.10, ((play.comp || 0.62) + route.compMod + matchupScore * 0.11 + paBonus) * lookMatch * repeatPenalty));
+
+      const roll = Math.random();
+      if (roll < sackProb) {
+        yardsGained = -Math.round(5 + Math.random() * 5);
+        ydHead = `SACK · ${yardsGained} YDS`;
+        text = `${shortName(s.scenario.qb)} sacked for ${yardsGained} yards vs ${s.defLook}, clock running.`;
+      } else if (roll < sackProb + intProb) {
+        isTurnover = true;
+        ydHead = "INTERCEPTED";
+        text = `${shortName(s.scenario.qb)} looks for ${shortName(rec.name)} on a ${route.name.toLowerCase()} — INTERCEPTED by ${s.scenario.oppTeam}!`;
+      } else if (roll < sackProb + intProb + compProb) {
+        isComplete = true;
+        const air = Math.max(1, (play.airYds || 8) + route.airMod + Math.round((Math.random() - 0.45) * 6));
+        const yac = Math.max(0, Math.round((play.yac || 3) * (rec.speed / 88) * (Math.random() + 0.35)));
+        yardsGained = air + yac;
+        const sidelineDeny = (s.defLook === "Sideline Cloud" || s.defLook === "Prevent") ? 0.28 : 0;
+        const oobProb = Math.min(0.90, Math.max(0.04, (play.oob || 0.2) + route.oobMod + (s.sidelineFocus ? 0.22 : 0) - sidelineDeny));
+        wentOOB = Math.random() < oobProb;
+        ydHead = `+${yardsGained} YARDS`;
+        const oobPhrase = wentOOB ? "gets out of bounds, clock stopped" : "could not get out of bounds, clock running";
+        text = `${shortName(s.scenario.qb)} looks for ${shortName(rec.name)} on a ${route.name.toLowerCase()}: ${yardsGained} yards, ${oobPhrase}.`;
+      } else {
+        yardsGained = 0;
+        ydHead = "INCOMPLETE";
+        text = `${shortName(s.scenario.qb)} pass incomplete intended for ${shortName(rec.name)} (${route.name.toLowerCase()}) vs ${s.defLook}.`;
+      }
+    }
+
+    if (isTurnover) {
+      s.clockRunning = false;
+      s.possession = "opp";
+      s.yardLine = Math.max(20, 100 - Math.min(99, startYd + Math.max(0, yardsGained)));
+      s.down = 1;
+      s.toGo = 10;
+      s.currentWP = estimateWinProb(s);
+      logSnap(s, { callName: play.name, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
+      animateFieldPlay({ type: "turnover", startYd, endYd: Math.min(99, startYd + 8) });
+      checkEndOrTurnover(s);
+      renderGame();
+      return;
+    }
+
+    const newYd = Math.max(1, startYd + yardsGained);
+
+    if (newYd >= 100) {
+      s.yardLine = 100;
+      s.userScore += 6;
+      s.clockRunning = false;
+      const tdText = `TOUCHDOWN ${s.scenario.userTeam}! ${text}`;
+      animateFieldPlay({ type: "td", startYd, endYd: 100 });
+
+      if ((s.inOT && s.userScore > s.oppScore && s.otPossessions >= 1) || (s.clock === 0 && s.userScore > s.oppScore)) {
+        s.currentWP = 1;
+        logSnap(s, { callName: play.name, ydHead: "WALK-OFF TD!", ...grading, wpBefore, wpAfter: 1, text: tdText });
+        finishDrive(true);
+        return;
+      }
+
+      s.awaitingPAT = true;
+      s.currentWP = estimateWinProb(s);
+      logSnap(s, { callName: play.name, ydHead: "TOUCHDOWN!", ...grading, wpBefore, wpAfter: s.currentWP, text: tdText });
+      renderGame();
+      return;
+    }
+
+    s.yardLine = newYd;
+    if (yardsGained >= s.toGo) {
+      s.down = 1;
+      s.toGo = Math.min(10, 100 - s.yardLine);
+      ydHead += " · 1ST DOWN";
+    } else {
+      s.down += 1;
+      s.toGo = Math.max(1, s.toGo - yardsGained);
+    }
+
+    const incompletion = play.cat !== "run" && play.id !== "jet_sweep" && play.id !== "fake_kick" && !isComplete && yardsGained === 0;
+    if (incompletion || hitTwoMin || (wentOOB && s.clock <= s.rules.oobStopsClockUnder)) {
+      s.clockRunning = false;
+    } else {
+      s.clockRunning = true;
+    }
+    if (hitTwoMin) text += " (Two-Minute Warning)";
+
+    if (s.down > 4) {
+      s.possession = "opp";
+      s.yardLine = 100 - s.yardLine;
       s.down = 1;
       s.toGo = 10;
       s.clockRunning = false;
+      ydHead = "TURNOVER ON DOWNS";
+      text += " Turnover on downs!";
+    } else {
       updateDefensiveReaction(s);
+    }
+
+    s.currentWP = estimateWinProb(s);
+    logSnap(s, { callName: play.name, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
+    animateFieldPlay({ type: play.cat, startYd, endYd: newYd });
+
+    checkEndOrTurnover(s);
+    renderGame();
+  }
+
+  // -------------------- PAT / 2-PT & POST-SCORE --------------------
+  function resolvePAT(choice) {
+    const s = gameState;
+    if (!s || !s.awaitingPAT) return;
+    s.awaitingPAT = false;
+
+    const wpBefore = s.currentWP;
+    let text = "";
+    let ydHead = "EXTRA POINT";
+
+    if (choice === "pat") {
+      if (Math.random() < s.rules.patMakeProb) {
+        s.userScore += 1;
+        ydHead = "PAT GOOD (+1)";
+        text = `${s.rules.patKickYards}-yard Extra Point (${s.rules.season} rule) is GOOD!`;
+      } else {
+        ydHead = "PAT MISSED";
+        text = `${s.rules.patKickYards}-yard Extra Point is MISSED!`;
+      }
+    } else {
+      const prob = choice === "2pt_pass" ? 0.49 : 0.46;
+      if (Math.random() < prob) {
+        s.userScore += 2;
+        ydHead = "2-PT GOOD (+2)";
+        text = `2-Point Conversion (${choice === "2pt_pass" ? "Pass" : "Run"}) is GOOD!`;
+      } else if (s.rules.defCanReturn2Pt && Math.random() < 0.03) {
+        s.oppScore += 2;
+        ydHead = "DEF 2-PT RETURN";
+        text = `2-Point Try INTERCEPTED & returned for 2 points (${s.rules.season} rule)!`;
+      } else {
+        ydHead = "2-PT FAILED";
+        text = "2-Point Conversion FAILED!";
+      }
+    }
+
+    const diffAfter = s.userScore - s.oppScore;
+    const smart = (choice === "pat" && Math.abs(diffAfter) !== 2) || (choice !== "pat" && (diffAfter === 0 || diffAfter === -1 || diffAfter === 2));
+    const grading = {
+      grade: smart ? "Optimal" : "Solid",
+      symbol: smart ? "✓" : "≈",
+      color: smart ? "green" : "yellow",
+      emoji: smart ? "🟩" : "🟨",
+      pts: smart ? 100 : 82,
+      wpLoss: smart ? 0 : 0.03,
+      bestPlayName: smart ? (choice === "pat" ? "Extra Point" : "2-Pt Conversion") : "Extra Point",
+      nflFreq: smart ? 82 : 18
+    };
+
+    handlePostScore(s, "TD", ydHead, text, grading, wpBefore);
+    renderGame();
+  }
+
+  function handlePostScore(s, scoreType, ydHead, text, grading, wpBefore) {
+    if (s.clock <= 0) {
+      s.currentWP = estimateWinProb(s);
+      logSnap(s, { callName: scoreType, ydHead, ...grading, wpBefore, wpAfter: s.currentWP, text });
+      checkEndOrTurnover(s);
+      return;
+    }
+
+    const ko = s.rules.simulateKickoff();
+    s.possession = "opp";
+    s.yardLine = ko.spot;
+    s.down = 1;
+    s.toGo = 10;
+    s.clockRunning = false;
+    s.currentWP = estimateWinProb(s);
+
+    logSnap(s, {
+      callName: scoreType,
+      ydHead,
+      ...grading,
+      wpBefore,
+      wpAfter: s.currentWP,
+      text: `${text} ${ko.text}`
+    });
+  }
+
+  // -------------------- DEFENSE PLAY CALLING --------------------
+  function callDefensePlay(defId) {
+    const s = gameState;
+    if (!s || s.finished || s.possession !== "opp") return;
+
+    const def = DEFENSE_PLAYS.find((d) => d.id === defId) || DEFENSE_PLAYS[0];
+    s.defLook = def.look;
+    const wpBefore = s.currentWP;
+    const oppDiff = s.oppScore - s.userScore;
+    const fgDist = 100 - s.yardLine + 17;
+
+    if (oppDiff > 0 && s.userTO === 0 && s.clock <= 110) {
+      s.clock = Math.max(0, s.clock - Math.min(s.clock, 38));
+      s.down += 1;
       logSnap(s, {
         callName: `DEF: ${def.name}`,
-        ydHead: `OPP FG · ${fgDist} YDS`,
+        ydHead: "OPP KNEEL",
         grade: "Solid",
         symbol: "≈",
         color: "yellow",
@@ -1009,1364 +962,1414 @@ function callDefensePlay(defId) {
         wpAfter: estimateWinProb(s),
         wpLoss: 0,
         bestPlayName: def.name,
-        nflFreq: 55,
-        text: `${s.scenario.oppTeam} hits a ${fgDist}-yd FG! ${ko.text}`
+        nflFreq: 50,
+        text: `${s.scenario.oppTeam} kneels to drain the clock (${formatClock(s.clock)}).`
       });
-    } else {
-      s.possession = "user";
-      s.yardLine = Math.max(20, 100 - (s.yardLine - 7));
-      s.down = 1;
-      s.toGo = 10;
-      updateDefensiveReaction(s);
-      logSnap(s, {
-        callName: `DEF: ${def.name}`,
-        ydHead: "OPP MISSED FG!",
-        grade: "Optimal",
-        symbol: "✓",
-        color: "green",
-        emoji: "🟩",
-        pts: 100,
-        wpBefore,
-        wpAfter: estimateWinProb(s),
-        wpLoss: 0,
-        bestPlayName: def.name,
-        nflFreq: 75,
-        text: `${s.scenario.oppTeam} MISSES the ${fgDist}-yd FG! Ball back to ${s.scenario.userTeam}!`
-      });
+      checkEndOrTurnover(s);
+      renderGame();
+      return;
     }
-    checkEndOrTurnover(s);
-    renderGame();
-    return;
-  }
 
-  const oppWantsPass = oppDiff < 0 || (s.down >= 3 && s.toGo >= 5) || s.clock < 60;
-  let yds = 0;
-  let turnover = false;
-  let text = "";
-
-  const playTime = Math.min(s.clock, oppDiff > 0 ? 28 : 9);
-  s.clock = Math.max(0, s.clock - playTime);
-
-  if (oppWantsPass) {
-    const sackMod = def.look.includes("Blitz") ? 0.14 : 0.05;
-    const intMod = def.look === "Prevent" || def.look === "Cover 4 Shell" || def.look === "Sideline Cloud" ? 0.07 : 0.04;
-    const bigPlayRisk = def.look === "Cover 0 Blitz" ? 0.25 : 0.08;
-    const r = Math.random();
-    if (r < sackMod) {
-      yds = -7;
-      text = `SACK! Your ${def.name} drops ${s.scenario.oppTeam} for -7 yds!`;
-    } else if (r < sackMod + intMod) {
-      turnover = true;
-      text = `INTERCEPTION! Your ${def.name} picks off ${s.scenario.oppTeam}!`;
-    } else if (r < sackMod + intMod + bigPlayRisk) {
-      yds = Math.round(16 + Math.random() * 18);
-      text = `${s.scenario.oppTeam} hits a chunk pass for +${yds} yds vs ${def.name}.`;
-    } else if (r < 0.72) {
-      yds = Math.round(5 + Math.random() * 7);
-      text = `${s.scenario.oppTeam} completes a pass for +${yds} yds.`;
-    } else {
-      yds = 0;
-      text = `Incomplete pass forced by your ${def.name}!`;
-    }
-  } else {
-    const runStop = def.look === "Loaded Box" || def.look === "Goal Line" ? 0.62 : 1.0;
-    yds = Math.round((3.8 * runStop) + (Math.random() - 0.4) * 5);
-    text = `${s.scenario.oppTeam} runs for ${yds >= 0 ? "+" : ""}${yds} yds vs ${def.name}.`;
-  }
-
-  if (turnover) {
-    s.possession = "user";
-    s.yardLine = Math.max(20, 100 - s.yardLine);
-    s.down = 1;
-    s.toGo = 10;
-    s.clockRunning = false;
-    updateDefensiveReaction(s);
-  } else {
-    s.yardLine = Math.max(1, s.yardLine + yds);
-    if (s.yardLine >= 100) {
-      s.oppScore += 7;
-      const ko = s.rules.simulateKickoff();
-      s.possession = "user";
-      s.yardLine = ko.spot;
-      s.down = 1;
-      s.toGo = 10;
-      updateDefensiveReaction(s);
-      text = `TOUCHDOWN ${s.scenario.oppTeam}! ${ko.text}`;
-    } else if (yds >= s.toGo) {
-      s.down = 1;
-      s.toGo = Math.min(10, 100 - s.yardLine);
-    } else {
-      s.down += 1;
-      s.toGo = Math.max(1, s.toGo - yds);
-      if (s.down > 4) {
+    if ((s.down === 4 || s.clock <= 8) && fgDist <= 54 && oppDiff <= 0 && oppDiff >= -3) {
+      const made = Math.random() < fgMakeProbability(fgDist, 54);
+      s.clock = Math.max(0, s.clock - 5);
+      if (made) {
+        s.oppScore += 3;
+        const ko = s.rules.simulateKickoff();
         s.possession = "user";
-        s.yardLine = 100 - s.yardLine;
+        s.yardLine = ko.spot;
+        s.down = 1;
+        s.toGo = 10;
+        s.clockRunning = false;
+        updateDefensiveReaction(s);
+        logSnap(s, {
+          callName: `DEF: ${def.name}`,
+          ydHead: `OPP FG · ${fgDist} YDS`,
+          grade: "Solid",
+          symbol: "≈",
+          color: "yellow",
+          emoji: "🟨",
+          pts: 85,
+          wpBefore,
+          wpAfter: estimateWinProb(s),
+          wpLoss: 0,
+          bestPlayName: def.name,
+          nflFreq: 55,
+          text: `${s.scenario.oppTeam} hits a ${fgDist}-yd FG! ${ko.text}`
+        });
+      } else {
+        s.possession = "user";
+        s.yardLine = Math.max(20, 100 - (s.yardLine - 7));
         s.down = 1;
         s.toGo = 10;
         updateDefensiveReaction(s);
-        text += " TURNOVER ON DOWNS!";
+        logSnap(s, {
+          callName: `DEF: ${def.name}`,
+          ydHead: "OPP MISSED FG!",
+          grade: "Optimal",
+          symbol: "✓",
+          color: "green",
+          emoji: "🟩",
+          pts: 100,
+          wpBefore,
+          wpAfter: estimateWinProb(s),
+          wpLoss: 0,
+          bestPlayName: def.name,
+          nflFreq: 75,
+          text: `${s.scenario.oppTeam} MISSES the ${fgDist}-yd FG! Ball back to ${s.scenario.userTeam}!`
+        });
+      }
+      checkEndOrTurnover(s);
+      renderGame();
+      return;
+    }
+
+    const oppWantsPass = oppDiff < 0 || (s.down >= 3 && s.toGo >= 5) || s.clock < 60;
+    let yds = 0;
+    let turnover = false;
+    let text = "";
+
+    const playTime = Math.min(s.clock, oppDiff > 0 ? 28 : 9);
+    s.clock = Math.max(0, s.clock - playTime);
+
+    if (oppWantsPass) {
+      const sackMod = def.look.includes("Blitz") ? 0.14 : 0.05;
+      const intMod = def.look === "Prevent" || def.look === "Cover 4 Shell" || def.look === "Sideline Cloud" ? 0.07 : 0.04;
+      const bigPlayRisk = def.look === "Cover 0 Blitz" ? 0.25 : 0.08;
+      const r = Math.random();
+      if (r < sackMod) {
+        yds = -7;
+        text = `SACK! Your ${def.name} drops ${s.scenario.oppTeam} for -7 yds!`;
+      } else if (r < sackMod + intMod) {
+        turnover = true;
+        text = `INTERCEPTION! Your ${def.name} picks off ${s.scenario.oppTeam}!`;
+      } else if (r < sackMod + intMod + bigPlayRisk) {
+        yds = Math.round(16 + Math.random() * 18);
+        text = `${s.scenario.oppTeam} hits a chunk pass for +${yds} yds vs ${def.name}.`;
+      } else if (r < 0.72) {
+        yds = Math.round(5 + Math.random() * 7);
+        text = `${s.scenario.oppTeam} completes a pass for +${yds} yds.`;
+      } else {
+        yds = 0;
+        text = `Incomplete pass forced by your ${def.name}!`;
+      }
+    } else {
+      const runStop = def.look === "Loaded Box" || def.look === "Goal Line" ? 0.62 : 1.0;
+      yds = Math.round((3.8 * runStop) + (Math.random() - 0.4) * 5);
+      text = `${s.scenario.oppTeam} runs for ${yds >= 0 ? "+" : ""}${yds} yds vs ${def.name}.`;
+    }
+
+    if (turnover) {
+      s.possession = "user";
+      s.yardLine = Math.max(20, 100 - s.yardLine);
+      s.down = 1;
+      s.toGo = 10;
+      s.clockRunning = false;
+      updateDefensiveReaction(s);
+    } else {
+      s.yardLine = Math.max(1, s.yardLine + yds);
+      if (s.yardLine >= 100) {
+        s.oppScore += 7;
+        const ko = s.rules.simulateKickoff();
+        s.possession = "user";
+        s.yardLine = ko.spot;
+        s.down = 1;
+        s.toGo = 10;
+        updateDefensiveReaction(s);
+        text = `TOUCHDOWN ${s.scenario.oppTeam}! ${ko.text}`;
+      } else if (yds >= s.toGo) {
+        s.down = 1;
+        s.toGo = Math.min(10, 100 - s.yardLine);
+      } else {
+        s.down += 1;
+        s.toGo = Math.max(1, s.toGo - yds);
+        if (s.down > 4) {
+          s.possession = "user";
+          s.yardLine = 100 - s.yardLine;
+          s.down = 1;
+          s.toGo = 10;
+          updateDefensiveReaction(s);
+          text += " TURNOVER ON DOWNS!";
+        }
       }
     }
+
+    s.currentWP = estimateWinProb(s);
+    const goodDef = (oppWantsPass && ["Prevent", "Cover 4 Shell", "Nickel Cover 2", "Sideline Cloud", "Zone Blitz"].includes(def.look)) ||
+      (!oppWantsPass && ["Loaded Box", "Cover 3"].includes(def.look));
+
+    logSnap(s, {
+      callName: `DEF: ${def.name}`,
+      ydHead: turnover ? "TURNOVER!" : (yds >= 0 ? `OPP +${yds} YDS` : `SACK ${yds} YDS`),
+      grade: goodDef ? "Optimal" : "Solid",
+      symbol: goodDef ? "✓" : "≈",
+      color: goodDef ? "green" : "yellow",
+      emoji: goodDef ? "🟩" : "🟨",
+      pts: goodDef ? 95 : 80,
+      wpBefore,
+      wpAfter: s.currentWP,
+      wpLoss: goodDef ? 0 : 0.03,
+      bestPlayName: def.name,
+      nflFreq: goodDef ? 64 : 28,
+      text,
+      isDefense: true
+    });
+
+    checkEndOrTurnover(s);
+    renderGame();
   }
 
-  s.currentWP = estimateWinProb(s);
-  const goodDef = (oppWantsPass && ["Prevent", "Cover 4 Shell", "Nickel Cover 2", "Sideline Cloud", "Zone Blitz"].includes(def.look)) ||
-    (!oppWantsPass && ["Loaded Box", "Cover 3"].includes(def.look));
-
-  logSnap(s, {
-    callName: `DEF: ${def.name}`,
-    ydHead: turnover ? "TURNOVER!" : (yds >= 0 ? `OPP +${yds} YDS` : `SACK ${yds} YDS`),
-    grade: goodDef ? "Optimal" : "Solid",
-    symbol: goodDef ? "✓" : "≈",
-    color: goodDef ? "green" : "yellow",
-    emoji: goodDef ? "🟩" : "🟨",
-    pts: goodDef ? 95 : 80,
-    wpBefore,
-    wpAfter: s.currentWP,
-    wpLoss: goodDef ? 0 : 0.03,
-    bestPlayName: def.name,
-    nflFreq: goodDef ? 64 : 28,
-    text,
-    isDefense: true
-  });
-
-  checkEndOrTurnover(s);
-  renderGame();
-}
-
-function simRestOfDefenseDrive() {
-  const s = gameState;
-  let guard = 0;
-  while (s && !s.finished && s.possession === "opp" && guard < 12) {
-    const autoDef = s.clock < 35 ? "prevent" : s.toGo <= 2 ? "loaded" : "base";
-    callDefensePlay(autoDef);
-    guard++;
-  }
-}
-
-// -------------------- END-OF-GAME & ERA OVERTIME --------------------
-function checkEndOrTurnover(s) {
-  if (s.finished || s.awaitingPAT) return;
-  if (s.clock <= 0) {
-    if (s.userScore > s.oppScore) finishDrive(true);
-    else if (s.userScore < s.oppScore) finishDrive(false);
-    else resolveEraOvertime(s);
-  }
-}
-
-function resolveEraOvertime(s) {
-  const wonToss = Math.random() < 0.5;
-  let userWonOT = false;
-  let otSummary = "";
-
-  if (s.rules.otBothPossess) {
-    userWonOT = Math.random() < 0.52;
-    otSummary = `OT (${s.rules.season} rule — both teams possess): ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} wins in overtime!`;
-  } else if (s.rules.otModified) {
-    userWonOT = wonToss ? Math.random() < 0.57 : Math.random() < 0.43;
-    otSummary = `OT (${s.rules.season} Modified Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} prevailed!`;
-  } else {
-    userWonOT = wonToss ? Math.random() < 0.62 : Math.random() < 0.38;
-    otSummary = `OT (${s.rules.season} Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} hit the walk-off score!`;
+  function simRestOfDefenseDrive() {
+    const s = gameState;
+    let guard = 0;
+    while (s && !s.finished && s.possession === "opp" && guard < 12) {
+      const autoDef = s.clock < 35 ? "prevent" : s.toGo <= 2 ? "loaded" : "base";
+      callDefensePlay(autoDef);
+      guard++;
+    }
   }
 
-  if (userWonOT) s.userScore += 3;
-  else s.oppScore += 3;
-
-  logSnap(s, {
-    callName: "Overtime",
-    ydHead: userWonOT ? "OT VICTORY" : "OT LOSS",
-    grade: "OT",
-    symbol: userWonOT ? "✓" : "!",
-    color: userWonOT ? "green" : "red",
-    emoji: userWonOT ? "🟩" : "🟥",
-    pts: userWonOT ? 95 : 75,
-    wpBefore: 0.5,
-    wpAfter: userWonOT ? 1 : 0,
-    wpLoss: 0,
-    bestPlayName: "Overtime",
-    nflFreq: 50,
-    text: otSummary
-  });
-
-  finishDrive(userWonOT);
-}
-
-// -------------------- VERTICAL ALL-22 CANVAS (JERSEYS, NAMES, MATCHUPS) --------------------
-let lastFieldAnim = null;
-let animResetTimer = null;
-let clickableReceivers = []; // stores { recIdx, x, y, r } for canvas click targeting
-
-function animateFieldPlay(anim) {
-  if (animResetTimer) {
-    clearTimeout(animResetTimer);
-    animResetTimer = null;
+  // -------------------- END-OF-GAME & ERA OVERTIME --------------------
+  function checkEndOrTurnover(s) {
+    if (s.finished || s.awaitingPAT) return;
+    if (s.clock <= 0) {
+      if (s.userScore > s.oppScore) finishDrive(true);
+      else if (s.userScore < s.oppScore) finishDrive(false);
+      else resolveEraOvertime(s);
+    }
   }
-  lastFieldAnim = { ...anim, progress: 0 };
 
-  const step = () => {
-    if (!lastFieldAnim || !gameState) return;
-    lastFieldAnim.progress = Math.min(1, lastFieldAnim.progress + 0.032);
-    drawField(gameState);
+  function resolveEraOvertime(s) {
+    const wonToss = Math.random() < 0.5;
+    let userWonOT = false;
+    let otSummary = "";
 
-    if (lastFieldAnim.progress < 1) {
-      requestAnimationFrame(step);
+    if (s.rules.otBothPossess) {
+      userWonOT = Math.random() < 0.52;
+      otSummary = `OT (${s.rules.season} rule — both teams possess): ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} wins in overtime!`;
+    } else if (s.rules.otModified) {
+      userWonOT = wonToss ? Math.random() < 0.57 : Math.random() < 0.43;
+      otSummary = `OT (${s.rules.season} Modified Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} prevailed!`;
     } else {
-      animResetTimer = setTimeout(() => {
-        lastFieldAnim = null;
-        if (gameState) drawField(gameState);
-      }, 650);
+      userWonOT = wonToss ? Math.random() < 0.62 : Math.random() < 0.38;
+      otSummary = `OT (${s.rules.season} Sudden Death): ${wonToss ? s.scenario.userTeam : s.scenario.oppTeam} won the toss; ${userWonOT ? s.scenario.userTeam : s.scenario.oppTeam} hit the walk-off score!`;
     }
-  };
-  requestAnimationFrame(step);
-}
 
-function getVerticalRouteWaypoints(sx, sy, routeName, yForYd, losYd, W) {
-  const clampX = (x) => Math.max(46, Math.min(W - 46, x));
-  const midX = W / 2;
-  const inSign = sx < midX ? 1 : -1;  // toward middle
-  const outSign = -inSign;            // toward sideline
-  const dx = (px) => px;
+    if (userWonOT) s.userScore += 3;
+    else s.oppScore += 3;
 
-  switch (routeName) {
-    case "Slant":
-      return [[sx, sy], [sx, yForYd(losYd + 3.5)], [clampX(sx + inSign * dx(85)), yForYd(losYd + 10)]];
-    case "Hitch":
-      return [[sx, sy], [sx, yForYd(losYd + 8)], [clampX(sx + inSign * dx(14)), yForYd(losYd + 6.5)]];
-    case "Out":
-      return [[sx, sy], [sx, yForYd(losYd + 8.5)], [clampX(sx + outSign * dx(85)), yForYd(losYd + 9)]];
-    case "Dig":
-      return [[sx, sy], [sx, yForYd(losYd + 11)], [clampX(sx + inSign * dx(115)), yForYd(losYd + 11.5)]];
-    case "Corner":
-      return [[sx, sy], [sx, yForYd(losYd + 9)], [clampX(sx + outSign * dx(90)), yForYd(losYd + 18)]];
-    case "Post":
-      return [[sx, sy], [sx, yForYd(losYd + 10)], [clampX(sx + inSign * dx(95)), yForYd(losYd + 19)]];
-    case "Go":
-      return [[sx, sy], [clampX(sx + outSign * dx(10)), yForYd(losYd + 22)]];
-    case "Seam":
-      return [[sx, sy], [clampX(sx + inSign * dx(16)), yForYd(losYd + 5)], [clampX(sx + inSign * dx(22)), yForYd(losYd + 19)]];
-    case "Crosser":
-      return [[sx, sy], [sx, yForYd(losYd + 4.5)], [clampX(midX + inSign * dx(70)), yForYd(losYd + 11)]];
-    case "Flat":
-      return [[sx, sy], [clampX(sx + outSign * dx(70)), yForYd(losYd + 1.5)], [clampX(sx + outSign * dx(105)), yForYd(losYd + 5)]];
-    case "Screen":
-      return [[sx, sy], [clampX(sx + outSign * dx(55)), yForYd(losYd - 2.5)], [clampX(sx + outSign * dx(75)), yForYd(losYd + 4)]];
-    case "Angle":
-      return [[sx, sy], [clampX(sx + outSign * dx(48)), yForYd(losYd + 2.5)], [clampX(sx + inSign * dx(36)), yForYd(losYd + 8)]];
-    case "Wheel":
-      return [[sx, sy], [clampX(sx + outSign * dx(85)), yForYd(losYd + 1.5)], [clampX(sx + outSign * dx(95)), yForYd(losYd + 16)]];
-    default:
-      return [[sx, sy], [sx, yForYd(losYd + 10)]];
+    logSnap(s, {
+      callName: "Overtime",
+      ydHead: userWonOT ? "OT VICTORY" : "OT LOSS",
+      grade: "OT",
+      symbol: userWonOT ? "✓" : "!",
+      color: userWonOT ? "green" : "red",
+      emoji: userWonOT ? "🟩" : "🟥",
+      pts: userWonOT ? 95 : 75,
+      wpBefore: 0.5,
+      wpAfter: userWonOT ? 1 : 0,
+      wpLoss: 0,
+      bestPlayName: "Overtime",
+      nflFreq: 50,
+      text: otSummary
+    });
+
+    finishDrive(userWonOT);
   }
-}
 
-function pointAlongPath(pts, t) {
-  if (!pts.length) return [0, 0];
-  if (t <= 0) return pts[0];
-  if (t >= 1) return pts[pts.length - 1];
-  let total = 0;
-  const segs = [];
-  for (let i = 0; i < pts.length - 1; i++) {
-    const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
-    segs.push(len);
-    total += len;
-  }
-  if (!total) return pts[0];
-  let target = t * total;
-  for (let i = 0; i < segs.length; i++) {
-    if (target <= segs[i] || i === segs.length - 1) {
-      const r = segs[i] ? target / segs[i] : 0;
-      return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * r, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * r];
+  // -------------------- VERTICAL ALL-22 CANVAS --------------------
+  let lastFieldAnim = null;
+  let animResetTimer = null;
+  let clickableReceivers = [];
+
+  function animateFieldPlay(anim) {
+    if (animResetTimer) {
+      clearTimeout(animResetTimer);
+      animResetTimer = null;
     }
-    target -= segs[i];
-  }
-  return pts[pts.length - 1];
-}
+    lastFieldAnim = { ...anim, progress: 0 };
 
-function drawRouteArrow(ctx, pts, color, width, dashed) {
-  if (pts.length < 2) return;
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = width;
-  if (dashed) ctx.setLineDash([6, 4]);
-  ctx.beginPath();
-  ctx.moveTo(pts[0][0], pts[0][1]);
-  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+    const step = () => {
+      if (!lastFieldAnim || !gameState) return;
+      lastFieldAnim.progress = Math.min(1, lastFieldAnim.progress + 0.032);
+      drawField(gameState);
 
-  const p1 = pts[pts.length - 2];
-  const p2 = pts[pts.length - 1];
-  const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
-  const head = 8;
-  ctx.beginPath();
-  ctx.moveTo(p2[0], p2[1]);
-  ctx.lineTo(p2[0] - head * Math.cos(ang - 0.45), p2[1] - head * Math.sin(ang - 0.45));
-  ctx.lineTo(p2[0] - head * Math.cos(ang + 0.45), p2[1] - head * Math.sin(ang + 0.45));
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawJerseyCircle(ctx, x, y, num, fill, ringColor, nameLabel = "", labelBelow = true, isSelected = false) {
-  ctx.save();
-  const r = isSelected ? 14 : 12.5;
-
-  // Outer glow for selected target
-  if (isSelected) {
-    ctx.strokeStyle = "#facc15";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, y, r + 4, 0, Math.PI * 2);
-    ctx.stroke();
+      if (lastFieldAnim.progress < 1) {
+        requestAnimationFrame(step);
+      } else {
+        animResetTimer = setTimeout(() => {
+          lastFieldAnim = null;
+          if (gameState) drawField(gameState);
+        }, 650);
+      }
+    };
+    requestAnimationFrame(step);
   }
 
-  // Main player circle
-  ctx.fillStyle = fill;
-  ctx.strokeStyle = ringColor;
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
+  function getVerticalRouteWaypoints(sx, sy, routeName, yForYd, losYd, W) {
+    const clampX = (x) => Math.max(46, Math.min(W - 46, x));
+    const midX = W / 2;
+    const inSign = sx < midX ? 1 : -1;
+    const outSign = -inSign;
 
-  // Jersey number
-  ctx.fillStyle = "#0b0e11";
-  ctx.font = "900 11px sans-serif";
-  ctx.textAlign = "center";
-  ctx.textBaseline = "middle";
-  ctx.fillText(String(num), x, y + 0.5);
-
-  // Player name pill
-  if (nameLabel) {
-    ctx.font = "700 10.5px sans-serif";
-    const tw = ctx.measureText(nameLabel).width;
-    const ly = labelBelow ? y + r + 11 : y - r - 11;
-    ctx.fillStyle = "rgba(11, 14, 17, 0.72)";
-    ctx.fillRect(x - tw / 2 - 4, ly - 7, tw + 8, 14);
-    ctx.fillStyle = "#f8fafc";
-    ctx.fillText(nameLabel, x, ly + 0.5);
-  }
-  ctx.restore();
-}
-
-function buildVerticalDefense(look, losYd, yForYd, W, bracketX) {
-  const mk = (xFrac, depthYds, idx, blitz = false) => {
-    const t = DEF_ROSTER_TEMPLATE[idx % DEF_ROSTER_TEMPLATE.length];
-    return { x: W * xFrac, y: yForYd(losYd + depthYds), num: t.num, pos: t.pos, label: t.label, blitz };
-  };
-
-  let list;
-  switch (look) {
-    case "Zone Blitz":
-      list = [
-        mk(0.37, 1.3, 0), mk(0.46, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.3, 3),
-        mk(0.28, 2.2, 4, true), mk(0.50, 4.5, 5), mk(0.72, 2.2, 6, true),
-        mk(0.14, 5.5, 7), mk(0.86, 5.5, 8),
-        mk(0.34, 12.5, 9), mk(0.66, 12.5, 10)
-      ];
-      break;
-    case "Cover 0 Blitz":
-      list = [
-        mk(0.36, 1.2, 0), mk(0.45, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.2, 3),
-        mk(0.26, 2.0, 4, true), mk(0.50, 2.8, 5, true), mk(0.74, 2.0, 6, true),
-        mk(0.14, 3.2, 7), mk(0.86, 3.2, 8),
-        mk(0.30, 4.5, 9), mk(0.68, 4.5, 10)
-      ];
-      break;
-    case "Loaded Box":
-      list = [
-        mk(0.36, 1.2, 0), mk(0.45, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.2, 3),
-        mk(0.33, 3.8, 4), mk(0.50, 4.0, 5), mk(0.67, 3.8, 6),
-        mk(0.60, 5.5, 10), // SS in box
-        mk(0.14, 5.0, 7), mk(0.86, 5.0, 8),
-        mk(0.50, 14.0, 9) // single high FS
-      ];
-      break;
-    case "Sideline Cloud":
-      list = [
-        mk(0.38, 1.3, 0), mk(0.47, 1.2, 1), mk(0.55, 1.2, 2), mk(0.63, 1.3, 3),
-        mk(0.36, 5.5, 4), mk(0.64, 5.5, 5),
-        mk(0.10, 4.5, 7), mk(0.90, 4.5, 8), // wide cloud corners
-        mk(0.24, 12.0, 9), mk(0.76, 12.0, 10), mk(0.50, 15.0, 6)
-      ];
-      break;
-    case "Nickel Cover 2":
-      list = [
-        mk(0.38, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.62, 1.3, 3),
-        mk(0.42, 4.8, 4), mk(0.58, 4.8, 5),
-        mk(0.14, 4.8, 7), mk(0.28, 4.2, 6), mk(0.86, 4.8, 8),
-        mk(0.33, 13.0, 9), mk(0.67, 13.0, 10)
-      ];
-      break;
-    case "Cover 4 Shell":
-      list = [
-        mk(0.38, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.62, 1.3, 3),
-        mk(0.40, 6.0, 4), mk(0.60, 6.0, 5),
-        mk(0.14, 9.5, 7), mk(0.86, 9.5, 8),
-        mk(0.32, 14.5, 9), mk(0.50, 15.5, 6), mk(0.68, 14.5, 10)
-      ];
-      break;
-    case "Prevent":
-      list = [
-        mk(0.42, 1.3, 0), mk(0.50, 1.2, 1), mk(0.58, 1.3, 2),
-        mk(0.36, 8.5, 4), mk(0.64, 8.5, 5),
-        mk(0.13, 13.0, 7), mk(0.50, 13.5, 6), mk(0.87, 13.0, 8),
-        mk(0.22, 19.5, 9), mk(0.50, 21.0, 3), mk(0.78, 19.5, 10)
-      ];
-      break;
-    case "Goal Line":
-      list = [
-        mk(0.30, 1.1, 0), mk(0.38, 1.1, 1), mk(0.46, 1.1, 2),
-        mk(0.54, 1.1, 3), mk(0.62, 1.1, 4), mk(0.70, 1.1, 5),
-        mk(0.38, 3.0, 6), mk(0.50, 3.2, 9), mk(0.62, 3.0, 10),
-        mk(0.15, 2.2, 7), mk(0.85, 2.2, 8)
-      ];
-      break;
-    default: // Cover 3
-      list = [
-        mk(0.37, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.63, 1.3, 3),
-        mk(0.34, 4.5, 4), mk(0.50, 4.8, 5), mk(0.66, 4.5, 6),
-        mk(0.14, 6.5, 7), mk(0.86, 6.5, 8),
-        mk(0.35, 12.5, 9), mk(0.65, 12.5, 10)
-      ];
-  }
-
-  // If DC is bracketing a hot receiver, shade the Free Safety over them!
-  if (bracketX !== null) {
-    const fs = list.find((d) => d.pos === "FS");
-    if (fs) {
-      fs.x = fs.x * 0.35 + bracketX * 0.65;
-      fs.label = "FS (2x)";
+    switch (routeName) {
+      case "Slant":
+        return [[sx, sy], [sx, yForYd(losYd + 3.5)], [clampX(sx + inSign * 85), yForYd(losYd + 10)]];
+      case "Hitch":
+        return [[sx, sy], [sx, yForYd(losYd + 8)], [clampX(sx + inSign * 14), yForYd(losYd + 6.5)]];
+      case "Out":
+        return [[sx, sy], [sx, yForYd(losYd + 8.5)], [clampX(sx + outSign * 85), yForYd(losYd + 9)]];
+      case "Dig":
+        return [[sx, sy], [sx, yForYd(losYd + 11)], [clampX(sx + inSign * 115), yForYd(losYd + 11.5)]];
+      case "Corner":
+        return [[sx, sy], [sx, yForYd(losYd + 9)], [clampX(sx + outSign * 90), yForYd(losYd + 18)]];
+      case "Post":
+        return [[sx, sy], [sx, yForYd(losYd + 10)], [clampX(sx + inSign * 95), yForYd(losYd + 19)]];
+      case "Go":
+        return [[sx, sy], [clampX(sx + outSign * 10), yForYd(losYd + 22)]];
+      case "Seam":
+        return [[sx, sy], [clampX(sx + inSign * 16), yForYd(losYd + 5)], [clampX(sx + inSign * 22), yForYd(losYd + 19)]];
+      case "Crosser":
+        return [[sx, sy], [sx, yForYd(losYd + 4.5)], [clampX(midX + inSign * 70), yForYd(losYd + 11)]];
+      case "Flat":
+        return [[sx, sy], [clampX(sx + outSign * 70), yForYd(losYd + 1.5)], [clampX(sx + outSign * 105), yForYd(losYd + 5)]];
+      case "Screen":
+        return [[sx, sy], [clampX(sx + outSign * 55), yForYd(losYd - 2.5)], [clampX(sx + outSign * 75), yForYd(losYd + 4)]];
+      case "Angle":
+        return [[sx, sy], [clampX(sx + outSign * 48), yForYd(losYd + 2.5)], [clampX(sx + inSign * 36), yForYd(losYd + 8)]];
+      case "Wheel":
+        return [[sx, sy], [clampX(sx + outSign * 85), yForYd(losYd + 1.5)], [clampX(sx + outSign * 95), yForYd(losYd + 16)]];
+      default:
+        return [[sx, sy], [sx, yForYd(losYd + 10)]];
     }
   }
-  return list;
-}
 
-function drawField(s) {
-  const canvas = $("field-canvas");
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  const W = canvas.width;
-  const H = canvas.height;
-  clickableReceivers = [];
-
-  const isAnim = Boolean(lastFieldAnim);
-  const animT = isAnim ? lastFieldAnim.progress : 0;
-  const losYd = isAnim ? lastFieldAnim.startYd : s.yardLine;
-
-  // Dynamic 34-yard camera window (offense always drives UP the screen)
-  const viewSpan = 34;
-  const bottomYd = Math.max(-4, Math.min(76, losYd - 9));
-  const topYd = bottomYd + viewSpan;
-  const pxPerYd = H / viewSpan;
-  const yForYd = (yd) => H - (yd - bottomYd) * pxPerYd;
-
-  // 1. Alternating 5-yard turf bands
-  ctx.fillStyle = "#16462b";
-  ctx.fillRect(0, 0, W, H);
-
-  for (let yd = Math.floor(bottomYd / 5) * 5; yd <= Math.ceil(topYd / 5) * 5; yd += 5) {
-    const yTop = yForYd(yd + 5);
-    const yBot = yForYd(yd);
-    if (yd >= 100) {
-      ctx.fillStyle = "#0f291e"; // opponent end zone
-    } else if (yd < 0) {
-      ctx.fillStyle = "#11241c"; // own end zone
-    } else {
-      ctx.fillStyle = Math.floor(yd / 5) % 2 === 0 ? "#184d30" : "#154329";
+  function pointAlongPath(pts, t) {
+    if (!pts.length) return [0, 0];
+    if (t <= 0) return pts[0];
+    if (t >= 1) return pts[pts.length - 1];
+    let total = 0;
+    const segs = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      segs.push(len);
+      total += len;
     }
-    ctx.fillRect(0, yTop, W, yBot - yTop);
+    if (!total) return pts[0];
+    let target = t * total;
+    for (let i = 0; i < segs.length; i++) {
+      if (target <= segs[i] || i === segs.length - 1) {
+        const r = segs[i] ? target / segs[i] : 0;
+        return [pts[i][0] + (pts[i + 1][0] - pts[i][0]) * r, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * r];
+      }
+      target -= segs[i];
+    }
+    return pts[pts.length - 1];
   }
 
-  // End zone watermark text if visible
-  if (topYd > 100) {
+  function drawRouteArrow(ctx, pts, color, width, dashed) {
+    if (pts.length < 2) return;
     ctx.save();
-    ctx.fillStyle = "rgba(255,255,255,0.16)";
-    ctx.font = "900 42px sans-serif";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = width;
+    if (dashed) ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const p1 = pts[pts.length - 2];
+    const p2 = pts[pts.length - 1];
+    const ang = Math.atan2(p2[1] - p1[1], p2[0] - p1[0]);
+    const head = 8;
+    ctx.beginPath();
+    ctx.moveTo(p2[0], p2[1]);
+    ctx.lineTo(p2[0] - head * Math.cos(ang - 0.45), p2[1] - head * Math.sin(ang - 0.45));
+    ctx.lineTo(p2[0] - head * Math.cos(ang + 0.45), p2[1] - head * Math.sin(ang + 0.45));
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawJerseyCircle(ctx, x, y, num, fill, ringColor, nameLabel = "", labelBelow = true, isSelected = false) {
+    ctx.save();
+    const r = isSelected ? 14 : 12.5;
+
+    if (isSelected) {
+      ctx.strokeStyle = "#facc15";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = fill;
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = "#0b0e11";
+    ctx.font = "900 11px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    const ezTeam = s.possession === "user" ? s.scenario.oppTeam : s.scenario.userTeam;
-    ctx.fillText(ezTeam, W / 2, yForYd(105));
-    ctx.restore();
-  }
+    ctx.fillText(String(num), x, y + 0.5);
 
-  // 2. Yard lines, hash marks & rotated sideline numbers
-  for (let yd = Math.max(0, Math.floor(bottomYd)); yd <= Math.min(100, Math.ceil(topYd)); yd++) {
-    const y = yForYd(yd);
-    if (yd % 5 === 0) {
-      ctx.strokeStyle = yd === 0 || yd === 100 ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.34)";
-      ctx.lineWidth = yd % 10 === 0 ? 2 : 1;
-      ctx.beginPath();
-      ctx.moveTo(0, y);
-      ctx.lineTo(W, y);
-      ctx.stroke();
-
-      if (yd > 0 && yd < 100 && yd % 10 === 0) {
-        const lbl = yd <= 50 ? yd : 100 - yd;
-        ctx.save();
-        ctx.fillStyle = "rgba(255,255,255,0.52)";
-        ctx.font = "800 18px sans-serif";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        // Left rotated number
-        ctx.save();
-        ctx.translate(22, y);
-        ctx.rotate(Math.PI / 2);
-        ctx.fillText(String(lbl), 0, 0);
-        ctx.restore();
-        // Right rotated number
-        ctx.save();
-        ctx.translate(W - 22, y);
-        ctx.rotate(-Math.PI / 2);
-        ctx.fillText(String(lbl), 0, 0);
-        ctx.restore();
-        ctx.restore();
-      }
-    } else {
-      // Hash marks
-      ctx.strokeStyle = "rgba(255,255,255,0.25)";
-      ctx.lineWidth = 1.5;
-      [W * 0.41, W * 0.59].forEach((hx) => {
-        ctx.beginPath();
-        ctx.moveTo(hx - 4, y);
-        ctx.lineTo(hx + 4, y);
-        ctx.stroke();
-      });
+    if (nameLabel) {
+      ctx.font = "700 10.5px sans-serif";
+      const tw = ctx.measureText(nameLabel).width;
+      const ly = labelBelow ? y + r + 11 : y - r - 11;
+      ctx.fillStyle = "rgba(11, 14, 17, 0.72)";
+      ctx.fillRect(x - tw / 2 - 4, ly - 7, tw + 8, 14);
+      ctx.fillStyle = "#f8fafc";
+      ctx.fillText(nameLabel, x, ly + 0.5);
     }
-  }
-
-  // 3. Era Touchback marker if in view
-  if (s.rules.touchbackSpot >= bottomYd && s.rules.touchbackSpot <= topYd) {
-    const tbY = yForYd(s.rules.touchbackSpot);
-    ctx.save();
-    ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
-    ctx.setLineDash([5, 5]);
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(40, tbY);
-    ctx.lineTo(W - 40, tbY);
-    ctx.stroke();
     ctx.restore();
   }
 
-  // 4. Blue Line of Scrimmage & Yellow First-Down Line
-  const losY = yForYd(losYd);
-  const fdYd = Math.min(100, s.yardLine + s.toGo);
-  const fdY = yForYd(fdYd);
+  function buildVerticalDefense(look, losYd, yForYd, W, bracketX) {
+    const mk = (xFrac, depthYds, idx, blitz = false) => {
+      const t = DEF_ROSTER_TEMPLATE[idx % DEF_ROSTER_TEMPLATE.length];
+      return { x: W * xFrac, y: yForYd(losYd + depthYds), num: t.num, pos: t.pos, label: t.label, blitz };
+    };
 
-  ctx.strokeStyle = "#3b82f6";
-  ctx.lineWidth = 3.5;
-  ctx.beginPath();
-  ctx.moveTo(0, losY);
-  ctx.lineTo(W, losY);
-  ctx.stroke();
+    let list;
+    switch (look) {
+      case "Zone Blitz":
+        list = [
+          mk(0.37, 1.3, 0), mk(0.46, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.3, 3),
+          mk(0.28, 2.2, 4, true), mk(0.50, 4.5, 5), mk(0.72, 2.2, 6, true),
+          mk(0.14, 5.5, 7), mk(0.86, 5.5, 8),
+          mk(0.34, 12.5, 9), mk(0.66, 12.5, 10)
+        ];
+        break;
+      case "Cover 0 Blitz":
+        list = [
+          mk(0.36, 1.2, 0), mk(0.45, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.2, 3),
+          mk(0.26, 2.0, 4, true), mk(0.50, 2.8, 5, true), mk(0.74, 2.0, 6, true),
+          mk(0.14, 3.2, 7), mk(0.86, 3.2, 8),
+          mk(0.30, 4.5, 9), mk(0.68, 4.5, 10)
+        ];
+        break;
+      case "Loaded Box":
+        list = [
+          mk(0.36, 1.2, 0), mk(0.45, 1.2, 1), mk(0.55, 1.2, 2), mk(0.64, 1.2, 3),
+          mk(0.33, 3.8, 4), mk(0.50, 4.0, 5), mk(0.67, 3.8, 6),
+          mk(0.60, 5.5, 10),
+          mk(0.14, 5.0, 7), mk(0.86, 5.0, 8),
+          mk(0.50, 14.0, 9)
+        ];
+        break;
+      case "Sideline Cloud":
+        list = [
+          mk(0.38, 1.3, 0), mk(0.47, 1.2, 1), mk(0.55, 1.2, 2), mk(0.63, 1.3, 3),
+          mk(0.36, 5.5, 4), mk(0.64, 5.5, 5),
+          mk(0.10, 4.5, 7), mk(0.90, 4.5, 8),
+          mk(0.24, 12.0, 9), mk(0.76, 12.0, 10), mk(0.50, 15.0, 6)
+        ];
+        break;
+      case "Nickel Cover 2":
+        list = [
+          mk(0.38, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.62, 1.3, 3),
+          mk(0.42, 4.8, 4), mk(0.58, 4.8, 5),
+          mk(0.14, 4.8, 7), mk(0.28, 4.2, 6), mk(0.86, 4.8, 8),
+          mk(0.33, 13.0, 9), mk(0.67, 13.0, 10)
+        ];
+        break;
+      case "Cover 4 Shell":
+        list = [
+          mk(0.38, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.62, 1.3, 3),
+          mk(0.40, 6.0, 4), mk(0.60, 6.0, 5),
+          mk(0.14, 9.5, 7), mk(0.86, 9.5, 8),
+          mk(0.32, 14.5, 9), mk(0.50, 15.5, 6), mk(0.68, 14.5, 10)
+        ];
+        break;
+      case "Prevent":
+        list = [
+          mk(0.42, 1.3, 0), mk(0.50, 1.2, 1), mk(0.58, 1.3, 2),
+          mk(0.36, 8.5, 4), mk(0.64, 8.5, 5),
+          mk(0.13, 13.0, 7), mk(0.50, 13.5, 6), mk(0.87, 13.0, 8),
+          mk(0.22, 19.5, 9), mk(0.50, 21.0, 3), mk(0.78, 19.5, 10)
+        ];
+        break;
+      case "Goal Line":
+        list = [
+          mk(0.30, 1.1, 0), mk(0.38, 1.1, 1), mk(0.46, 1.1, 2),
+          mk(0.54, 1.1, 3), mk(0.62, 1.1, 4), mk(0.70, 1.1, 5),
+          mk(0.38, 3.0, 6), mk(0.50, 3.2, 9), mk(0.62, 3.0, 10),
+          mk(0.15, 2.2, 7), mk(0.85, 2.2, 8)
+        ];
+        break;
+      default:
+        list = [
+          mk(0.37, 1.3, 0), mk(0.46, 1.2, 1), mk(0.54, 1.2, 2), mk(0.63, 1.3, 3),
+          mk(0.34, 4.5, 4), mk(0.50, 4.8, 5), mk(0.66, 4.5, 6),
+          mk(0.14, 6.5, 7), mk(0.86, 6.5, 8),
+          mk(0.35, 12.5, 9), mk(0.65, 12.5, 10)
+        ];
+    }
 
-  if (fdYd < 100 && fdYd > bottomYd) {
-    ctx.strokeStyle = "#eab308";
+    if (bracketX !== null) {
+      const fs = list.find((d) => d.pos === "FS");
+      if (fs) {
+        fs.x = fs.x * 0.35 + bracketX * 0.65;
+        fs.label = "FS (2x)";
+      }
+    }
+    return list;
+  }
+
+  function drawField(s) {
+    const canvas = $("field-canvas");
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    const W = canvas.width;
+    const H = canvas.height;
+    clickableReceivers = [];
+
+    const isAnim = Boolean(lastFieldAnim);
+    const animT = isAnim ? lastFieldAnim.progress : 0;
+    const losYd = isAnim ? lastFieldAnim.startYd : s.yardLine;
+
+    const viewSpan = 34;
+    const bottomYd = Math.max(-4, Math.min(76, losYd - 9));
+    const topYd = bottomYd + viewSpan;
+    const pxPerYd = H / viewSpan;
+    const yForYd = (yd) => H - (yd - bottomYd) * pxPerYd;
+
+    ctx.fillStyle = "#16462b";
+    ctx.fillRect(0, 0, W, H);
+
+    for (let yd = Math.floor(bottomYd / 5) * 5; yd <= Math.ceil(topYd / 5) * 5; yd += 5) {
+      const yTop = yForYd(yd + 5);
+      const yBot = yForYd(yd);
+      if (yd >= 100) ctx.fillStyle = "#0f291e";
+      else if (yd < 0) ctx.fillStyle = "#11241c";
+      else ctx.fillStyle = Math.floor(yd / 5) % 2 === 0 ? "#184d30" : "#154329";
+      ctx.fillRect(0, yTop, W, yBot - yTop);
+    }
+
+    if (topYd > 100) {
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.16)";
+      ctx.font = "900 42px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const ezTeam = s.possession === "user" ? s.scenario.oppTeam : s.scenario.userTeam;
+      ctx.fillText(ezTeam, W / 2, yForYd(105));
+      ctx.restore();
+    }
+
+    for (let yd = Math.max(0, Math.floor(bottomYd)); yd <= Math.min(100, Math.ceil(topYd)); yd++) {
+      const y = yForYd(yd);
+      if (yd % 5 === 0) {
+        ctx.strokeStyle = yd === 0 || yd === 100 ? "rgba(255,255,255,0.85)" : "rgba(255,255,255,0.34)";
+        ctx.lineWidth = yd % 10 === 0 ? 2 : 1;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(W, y);
+        ctx.stroke();
+
+        if (yd > 0 && yd < 100 && yd % 10 === 0) {
+          const lbl = yd <= 50 ? yd : 100 - yd;
+          ctx.save();
+          ctx.fillStyle = "rgba(255,255,255,0.52)";
+          ctx.font = "800 18px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.save();
+          ctx.translate(22, y);
+          ctx.rotate(Math.PI / 2);
+          ctx.fillText(String(lbl), 0, 0);
+          ctx.restore();
+          ctx.save();
+          ctx.translate(W - 22, y);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillText(String(lbl), 0, 0);
+          ctx.restore();
+          ctx.restore();
+        }
+      } else {
+        ctx.strokeStyle = "rgba(255,255,255,0.25)";
+        ctx.lineWidth = 1.5;
+        [W * 0.41, W * 0.59].forEach((hx) => {
+          ctx.beginPath();
+          ctx.moveTo(hx - 4, y);
+          ctx.lineTo(hx + 4, y);
+          ctx.stroke();
+        });
+      }
+    }
+
+    if (s.rules.touchbackSpot >= bottomYd && s.rules.touchbackSpot <= topYd) {
+      const tbY = yForYd(s.rules.touchbackSpot);
+      ctx.save();
+      ctx.strokeStyle = "rgba(250, 204, 21, 0.45)";
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(40, tbY);
+      ctx.lineTo(W - 40, tbY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const losY = yForYd(losYd);
+    const fdYd = Math.min(100, s.yardLine + s.toGo);
+    const fdY = yForYd(fdYd);
+
+    ctx.strokeStyle = "#3b82f6";
     ctx.lineWidth = 3.5;
     ctx.beginPath();
-    ctx.moveTo(0, fdY);
-    ctx.lineTo(W, fdY);
+    ctx.moveTo(0, losY);
+    ctx.lineTo(W, losY);
     ctx.stroke();
+
+    if (fdYd < 100 && fdYd > bottomYd) {
+      ctx.strokeStyle = "#eab308";
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(0, fdY);
+      ctx.lineTo(W, fdY);
+      ctx.stroke();
+    }
+
+    const olNums = [72, 68, 65, 73, 77];
+    const olXs = [W * 0.40, W * 0.45, W * 0.50, W * 0.55, W * 0.60];
+    const qbX = W * 0.50;
+    const qbY = yForYd(losYd - 4.2);
+
+    const recAnchors = [
+      { x: W * 0.14, ydOff: 1.0 },
+      { x: W * 0.86, ydOff: 1.0 },
+      { x: W * 0.27, ydOff: 1.7 },
+      { x: W * 0.58, ydOff: 4.5 },
+      { x: W * 0.34, ydOff: 1.4 }
+    ];
+
+    const recs = s.scenario.receivers || [];
+    let usedRB = false;
+    let usedTE = false;
+    const offRecs = [];
+    let bracketX = null;
+
+    recs.forEach((r, idx) => {
+      let anc = recAnchors[idx] || recAnchors[0];
+      if (r.pos === "RB" && !usedRB) { anc = recAnchors[3]; usedRB = true; }
+      else if (r.pos === "TE" && !usedTE) { anc = recAnchors[4]; usedTE = true; }
+
+      const posGroup = r.pos.startsWith("WR") ? "WR" : r.pos === "TE" ? "TE" : "RB";
+      const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+      const routeObj = routes[s.recRouteOverrides[idx] || 0] || routes[0];
+      const mScore = getReceiverMatchup(s, idx);
+      const num = r.pos === "TE" ? 87 : r.pos === "RB" ? 28 : (10 + idx * 3);
+
+      if (s.bracketedRecIdx === idx) bracketX = anc.x;
+
+      offRecs.push({
+        recIdx: idx,
+        name: shortName(r.name),
+        num,
+        routeName: routeObj.name,
+        fill: matchupColor(mScore),
+        isSelected: idx === s.selectedRecIdx,
+        x: anc.x,
+        y: yForYd(losYd - anc.ydOff)
+      });
+    });
+
+    const defPlayers = buildVerticalDefense(s.defLook, losYd, yForYd, W, bracketX);
+    const routePaths = new Map();
+    const shouldDrawRoutes = s.possession === "user" && !s.awaitingPAT &&
+      ((s.showRoutes && (s.activeCat === "pass" || s.activeCat === "rpo")) ||
+        (isAnim && ["pass", "rpo", "td"].includes(lastFieldAnim.type)));
+
+    offRecs.forEach((r) => {
+      const pts = getVerticalRouteWaypoints(r.x, r.y, r.routeName, yForYd, losYd, W);
+      routePaths.set(r.recIdx, pts);
+      if (shouldDrawRoutes) {
+        const color = r.isSelected ? "#facc15" : "rgba(255,255,255,0.42)";
+        drawRouteArrow(ctx, pts, color, r.isSelected ? 3 : 1.7, !isAnim);
+      }
+    });
+
+    olXs.forEach((ox, i) => {
+      const oy = yForYd(losYd - (i === 2 ? 0.9 : 1.3)) + (isAnim ? 6 * animT : 0);
+      const olFill = s.defLook.includes("Blitz") ? "#f97316" : (i % 2 === 0 ? "#22c55e" : "#eab308");
+      drawJerseyCircle(ctx, ox, oy, olNums[i], olFill, "#ffffff");
+    });
+
+    const extraAnc = usedRB ? recAnchors[4] : recAnchors[3];
+    drawJerseyCircle(ctx, extraAnc.x, yForYd(losYd - extraAnc.ydOff), usedRB ? 84 : 22, "#eab308", "#ffffff");
+
+    const curQbY = qbY + (isAnim ? 10 * Math.min(1, animT * 2) : 0);
+    drawJerseyCircle(ctx, qbX, curQbY, 12, "#eab308", "#ffffff", shortName(s.scenario.qb), true);
+
+    offRecs.forEach((r) => {
+      let rx = r.x;
+      let ry = r.y;
+      if (isAnim && routePaths.has(r.recIdx)) {
+        const moved = pointAlongPath(routePaths.get(r.recIdx), Math.min(1, animT * 1.1));
+        rx = moved[0];
+        ry = moved[1];
+      }
+      clickableReceivers.push({ recIdx: r.recIdx, x: rx, y: ry, r: 22 });
+      drawJerseyCircle(ctx, rx, ry, r.num, r.fill, "#ffffff", r.name, true, s.possession === "user" && r.isSelected);
+    });
+
+    defPlayers.forEach((d) => {
+      let dx = d.x;
+      let dy = d.y;
+      if (isAnim) {
+        if (d.pos === "DE" || d.pos === "DT" || d.blitz) {
+          const rt = Math.min(1, animT * 0.9);
+          dx = d.x + (qbX - d.x) * rt * 0.4;
+          dy = d.y + (curQbY - d.y) * rt * 0.4;
+        } else if (d.pos.startsWith("CB") || d.pos.endsWith("S")) {
+          dy = d.y - 36 * animT;
+        } else {
+          dy = d.y - 16 * animT;
+        }
+      }
+      const defFill = d.blitz ? "#ef4444" : (d.pos.startsWith("CB") || d.pos.endsWith("S") ? "#eab308" : "#22c55e");
+      drawJerseyCircle(ctx, dx, dy, d.num, defFill, "#0f172a", d.label, false);
+    });
+
+    if (isAnim) {
+      const a = lastFieldAnim;
+      const isAerial = ["pass", "rpo", "fg", "punt", "td"].includes(a.type);
+      const sx = qbX;
+      const sy = isAerial ? curQbY : losY;
+      const targetRec = offRecs[s.selectedRecIdx];
+      const ex = isAerial && targetRec && a.type !== "fg" ? targetRec.x : W * 0.5;
+      const ey = yForYd(a.endYd);
+
+      const cx = sx + (ex - sx) * animT;
+      const cy = sy + (ey - sy) * animT;
+
+      ctx.save();
+      ctx.strokeStyle = a.type === "turnover" ? "#ef4444" : "#facc15";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.lineTo(cx, cy);
+      ctx.stroke();
+
+      ctx.fillStyle = "#92400e";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, 5.5, 9, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.fillStyle = "#92400e";
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.ellipse(W * 0.5, losY, 5, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
-  // 5. Build 11 Offensive Players (Bottom of LOS, driving UP)
-  const olNums = [72, 68, 65, 73, 77];
-  const olXs = [W * 0.40, W * 0.45, W * 0.50, W * 0.55, W * 0.60];
-  const qbX = W * 0.50;
-  const qbY = yForYd(losYd - 4.2);
+  // -------------------- GAMEPLAY RENDERER --------------------
+  function renderGame() {
+    const s = gameState;
+    if (!s) return;
 
-  // Receiver slot positions (matches 2mindrills spread look)
-  const recAnchors = [
-    { x: W * 0.14, ydOff: 1.0 }, // WR1 left wide
-    { x: W * 0.86, ydOff: 1.0 }, // WR2 right wide
-    { x: W * 0.27, ydOff: 1.7 }, // Slot left
-    { x: W * 0.58, ydOff: 4.5 }, // RB next to QB
-    { x: W * 0.34, ydOff: 1.4 }  // TE inline left
+    const modeSubs = {
+      daily: "DAILY DRIVE",
+      doubleheader: `DOUBLE HEADER · GAME ${s.dhLeg}`,
+      survivor: `SURVIVOR · ${s.survivorRun} WINS`,
+      boss: "BOSS BATTLE · THE GHOST",
+      practice: `${s.scenario.season} ARCHIVE`
+    };
+    if ($("topbar-sub")) $("topbar-sub").textContent = modeSubs[s.mode] || "2001–2026 HISTORICAL EDITION";
+
+    if ($("sb-away-abbr")) $("sb-away-abbr").textContent = s.scenario.userTeam;
+    if ($("sb-away-score")) $("sb-away-score").textContent = s.userScore;
+    if ($("sb-away-tos")) $("sb-away-tos").innerHTML = renderTimeoutBars(s.userTO);
+    if ($("poss-user")) $("poss-user").classList.toggle("hidden", s.possession !== "user");
+
+    if ($("sb-home-abbr")) $("sb-home-abbr").textContent = s.scenario.oppTeam;
+    if ($("sb-home-score")) $("sb-home-score").textContent = s.oppScore;
+    if ($("sb-home-tos")) $("sb-home-tos").innerHTML = renderTimeoutBars(s.oppTO);
+    if ($("poss-opp")) $("poss-opp").classList.toggle("hidden", s.possession !== "opp");
+
+    if ($("sb-qtr")) $("sb-qtr").textContent = s.quarter;
+    if ($("sb-clock")) $("sb-clock").textContent = formatClock(s.clock);
+
+    if ($("era-banner-year")) $("era-banner-year").textContent = `${s.rules.season} NFL Rules`;
+    if ($("era-banner-summary")) $("era-banner-summary").textContent = s.rules.summaryLine;
+    if ($("era-rules-drawer")) {
+      $("era-rules-drawer").innerHTML = `
+        <div class="rule-pill-box"><span>Kickoff Spot</span><strong>Own ${s.rules.kickoffSpot}${s.rules.dynamicKickoff ? " (Dynamic)" : ""}</strong></div>
+        <div class="rule-pill-box"><span>Touchback Spot</span><strong>Own ${s.rules.touchbackSpot}-yd line</strong></div>
+        <div class="rule-pill-box"><span>Extra Point (PAT)</span><strong>${s.rules.patKickYards} yds (${Math.round(s.rules.patMakeProb * 100)}%)</strong></div>
+        <div class="rule-pill-box"><span>Onside Kick</span><strong>${s.rules.onsideRule}</strong></div>
+        <div class="rule-pill-box"><span>Overtime</span><strong>${s.rules.otRule}</strong></div>
+        <div class="rule-pill-box"><span>Def 2-Pt Return</span><strong>${s.rules.defCanReturn2Pt ? "Legal (2 pts)" : "Dead ball"}</strong></div>
+      `;
+    }
+
+    const toGoLabel = s.yardLine + s.toGo >= 100 ? "Goal" : s.toGo;
+    const spotLabel = formatSpotFriendly(s.yardLine);
+    const clkLabel = s.clockRunning ? "clock running" : "clock stopped";
+
+    if ($("sb-down")) {
+      $("sb-down").textContent = s.awaitingPAT
+        ? `PAT / 2-PT TRY · ${s.scenario.userTeam}`
+        : `${ordinal(s.down)} & ${toGoLabel} · ${spotLabel} · ${clkLabel}`;
+    }
+    if ($("yc-spot")) $("yc-spot").textContent = `${ordinal(s.down)} & ${toGoLabel} · ${spotLabel}`;
+    if ($("def-look-badge")) $("def-look-badge").textContent = s.possession === "user" ? s.defLook : `${s.scenario.oppTeam} Off`;
+    if ($("wp-val")) $("wp-val").textContent = `${Math.round(s.currentWP * 100)}%`;
+
+    const lastSnap = s.snaps[s.snaps.length - 1];
+    if ($("fb-yd-head")) {
+      if (lastSnap) {
+        const wpBeforePct = Math.round(lastSnap.wpBefore * 100);
+        const wpAfterPct = Math.round(lastSnap.wpAfter * 100);
+        const dPct = wpAfterPct - wpBeforePct;
+
+        $("fb-yd-head").textContent = lastSnap.ydHead || lastSnap.callName.toUpperCase();
+        const dBox = $("fb-delta-box");
+        dBox.textContent = dPct > 0 ? `+${dPct}` : String(dPct);
+        dBox.className = `fb-delta-box ${dPct > 0 ? "pos" : dPct < 0 ? "neg" : "neu"}`;
+        $("fb-desc").textContent = lastSnap.text;
+        $("fb-wp-line").textContent = `Win chance ${wpBeforePct}% → ${wpAfterPct}%`;
+
+        $("fb-critique").classList.remove("hidden");
+        const cBadge = $("crit-badge");
+        cBadge.textContent = lastSnap.symbol;
+        cBadge.className = `crit-badge crit-${lastSnap.color}`;
+
+        const lossPct = ((lastSnap.wpLoss || 0) * 100).toFixed(1);
+        if (lastSnap.color === "green") {
+          $("crit-title").innerHTML = `Your call: <strong>${lastSnap.grade.toLowerCase()}</strong>.`;
+          $("crit-body").textContent = `${lastSnap.callName} maximizes win probability from this down, distance, and clock. NFL play-callers make a similar call ~${lastSnap.nflFreq || 55}% of the time here.`;
+        } else {
+          $("crit-title").innerHTML = `Your call: ${lastSnap.grade.toLowerCase()}; <strong>${lastSnap.bestPlayName}</strong> was better (+${lossPct}% win chance).`;
+          $("crit-body").textContent = `${lastSnap.bestPlayName} wins more simulated games against ${s.defLook} from this down, distance, and clock than ${lastSnap.callName}. NFL play-callers make your call ~${lastSnap.nflFreq || 18}% of the time here.`;
+        }
+      } else {
+        $("fb-yd-head").textContent = `${s.scenario.gameLabel.toUpperCase()} · ${s.scenario.season}`;
+        $("fb-delta-box").textContent = `${Math.round(s.currentWP * 100)}%`;
+        $("fb-delta-box").className = "fb-delta-box neu";
+        $("fb-desc").textContent = s.defIntentNote || `${s.scenario.userTeam} takes over with ${formatClock(s.clock)} left. Defense shows ${s.defLook}.`;
+        $("fb-wp-line").textContent = `Starting Win chance ${Math.round(s.currentWP * 100)}% · Tap a receiver on the field to adjust routes`;
+        $("fb-critique").classList.add("hidden");
+      }
+    }
+
+    const drawBtn = $("btn-toggle-drawing");
+    if (drawBtn) {
+      drawBtn.classList.toggle("active", s.showRoutes);
+      drawBtn.textContent = s.showRoutes ? "✓ Routes" : "Routes";
+    }
+
+    const isPAT = s.awaitingPAT;
+    const isDef = !isPAT && s.possession === "opp";
+    const isOff = !isPAT && s.possession === "user";
+
+    if ($("tempo-row")) $("tempo-row").classList.toggle("hidden", !isOff);
+    if ($("cat-tabs")) $("cat-tabs").classList.toggle("hidden", !isOff);
+    if ($("route-bar")) $("route-bar").classList.toggle("hidden", !(isOff && (s.activeCat === "pass" || s.activeCat === "rpo")));
+    if ($("plays-grid")) $("plays-grid").classList.toggle("hidden", !isOff);
+    if ($("defense-console")) $("defense-console").classList.toggle("hidden", !isDef);
+    if ($("pat-console")) $("pat-console").classList.toggle("hidden", !isPAT);
+
+    if (isOff) renderOffenseConsole(s);
+    if (isDef) renderDefenseConsole(s);
+    if (isPAT) renderPATConsole(s);
+
+    if ($("log-play-count")) $("log-play-count").textContent = `${s.snaps.length} snap${s.snaps.length === 1 ? "" : "s"}`;
+    if ($("play-log-list")) {
+      $("play-log-list").innerHTML = s.snaps.slice().reverse().map((sn) => `
+        <div class="log-item">
+          <div>
+            <span class="crit-badge crit-${sn.color}" style="margin-right:6px">${sn.symbol}</span>
+            <strong>${sn.callName}:</strong> ${sn.text}
+          </div>
+          <span class="muted">${Math.round(sn.wpAfter * 100)}%</span>
+        </div>
+      `).join("") || `<div class="muted">Select a play to snap the ball.</div>`;
+    }
+
+    drawField(s);
+  }
+
+  function renderOffenseConsole(s) {
+    document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.tempo === s.tempo);
+    });
+    if ($("btn-timeout")) {
+      $("btn-timeout").disabled = s.userTO <= 0;
+      $("btn-timeout").textContent = `TO (${s.userTO})`;
+    }
+    if ($("btn-spike")) $("btn-spike").disabled = !s.clockRunning || s.down >= 4;
+
+    document.querySelectorAll(".cat-tab").forEach((tab) => {
+      tab.classList.toggle("active", tab.dataset.cat === s.activeCat);
+    });
+
+    if ($("btn-pa-toggle")) $("btn-pa-toggle").textContent = `Play Action: ${s.playAction ? "ON" : "OFF"}`;
+    if ($("btn-oob-toggle")) $("btn-oob-toggle").textContent = `Sideline: ${s.sidelineFocus ? "ON" : "OFF"}`;
+
+    if ($("receivers-row")) {
+      $("receivers-row").innerHTML = s.scenario.receivers.map((r, i) => {
+        const posGroup = r.pos.startsWith("WR") ? "WR" : r.pos === "TE" ? "TE" : "RB";
+        const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+        const activeRoute = routes[s.recRouteOverrides[i] || 0] || routes[0];
+        const mColor = matchupColor(getReceiverMatchup(s, i));
+        const bracketTag = s.bracketedRecIdx === i ? " · 2x" : "";
+        return `
+          <div class="rec-card ${i === s.selectedRecIdx ? "selected" : ""}" data-rec="${i}">
+            <div class="rec-name">
+              <span>${shortName(r.name)}${bracketTag}</span>
+              <span class="rec-dot" style="background:${mColor}"></span>
+            </div>
+            <div class="rec-meta">${r.pos} · <strong>${activeRoute.name}</strong></div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    if ($("plays-grid")) {
+      const plays = OFFENSE_PLAYS.filter((p) => p.cat === s.activeCat);
+      const fgDist = 100 - s.yardLine + 17;
+      $("plays-grid").innerHTML = plays.map((p) => {
+        let sub = p.desc;
+        if (p.id === "field_goal") {
+          const pct = Math.round(fgMakeProbability(fgDist, s.scenario.kickerRange || 54) * 100);
+          sub = `${fgDist}-yd attempt · ~${pct}% make rate`;
+        } else if (p.id === "onside_kick") {
+          sub = `${s.rules.season} rule: ${Math.round(s.rules.onsideProb * 100)}% recovery`;
+        }
+        return `
+          <button class="play-btn" data-play="${p.id}">
+            <strong>${p.name}</strong>
+            <span>${sub}</span>
+          </button>
+        `;
+      }).join("");
+    }
+  }
+
+  function renderDefenseConsole(s) {
+    if ($("btn-def-timeout")) {
+      $("btn-def-timeout").disabled = s.userTO <= 0;
+      $("btn-def-timeout").textContent = `Timeout (${s.userTO})`;
+    }
+    if ($("def-plays-grid")) {
+      $("def-plays-grid").innerHTML = DEFENSE_PLAYS.map((d) => `
+        <button class="play-btn" data-def="${d.id}">
+          <strong>${d.name}</strong>
+          <span>${d.desc}</span>
+        </button>
+      `).join("");
+    }
+  }
+
+  function renderPATConsole(s) {
+    if ($("pat-title")) $("pat-title").textContent = `Touchdown ${s.scenario.userTeam}! (${s.userScore}–${s.oppScore})`;
+    if ($("pat-era-note")) $("pat-era-note").textContent = `${s.rules.season} NFL Rule: Extra Point is a ${s.rules.patKickYards}-yard kick (${Math.round(s.rules.patMakeProb * 100)}% avg).`;
+    if ($("btn-kick-pat")) $("btn-kick-pat").textContent = `Kick ${s.rules.patKickYards}-Yd PAT`;
+  }
+
+  // -------------------- DAILY, HOME, RESULTS, ARCHIVE & REPORT CARD --------------------
+  function getTodayKey(offsetDays = 0) {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  }
+
+  function getDailyScenario(dateKey = getTodayKey()) {
+    let hash = 0;
+    for (let i = 0; i < dateKey.length; i++) hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
+    const idx = hash % window.SCENARIOS.length;
+    const dayNum = Math.max(1, Math.floor((new Date(dateKey + "T00:00:00") - new Date("2025-01-01T00:00:00")) / 86400000) + 1);
+    return { scenario: window.SCENARIOS[idx], dayNum };
+  }
+
+  function getDoubleHeaderSecondScenario(firstId) {
+    const pool = window.SCENARIOS.filter((sc) => sc.id !== firstId);
+    const key = getTodayKey() + "-dh2";
+    let hash = 0;
+    for (let i = 0; i < key.length; i++) hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
+    return pool[hash % pool.length];
+  }
+
+  function switchView(viewName) {
+    document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+    document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+    const target = $(`view-${viewName}`);
+    if (target) target.classList.add("active");
+    const navBtn = document.querySelector(`.nav-btn[data-view="${viewName}"]`);
+    if (navBtn) navBtn.classList.add("active");
+
+    if (viewName === "home") {
+      if ($("topbar-sub")) $("topbar-sub").textContent = "2001–2026 HISTORICAL EDITION";
+      renderHome();
+    }
+    if (viewName === "practice") renderArchive();
+    if (viewName === "report") renderReportCard();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+
+  function renderHome() {
+    const { scenario, dayNum } = getDailyScenario();
+    const rules = window.getRulebook(scenario.season, scenario.isPlayoffs);
+    const doneToday = playerStats.dailyCompleted[getTodayKey()];
+
+    if ($("home-daily-num")) $("home-daily-num").textContent = `Today's Drive · No. ${dayNum}`;
+    if ($("home-daily-type")) $("home-daily-type").textContent = scenario.gameLabel;
+    if ($("home-daily-era")) $("home-daily-era").textContent = `${scenario.season} Rules`;
+    if ($("home-daily-title")) $("home-daily-title").textContent = `${scenario.userTeam} vs ${scenario.oppTeam}: ${scenario.title}`;
+    if ($("home-daily-sub")) $("home-daily-sub").textContent = `${scenario.date} · QB: ${scenario.qb} · Coach: ${scenario.coach} · ${rules.summaryLine}`;
+
+    if ($("home-daily-snapshot")) {
+      $("home-daily-snapshot").innerHTML = `
+        <span class="snap-chip">${scenario.userTeam} ${scenario.userScore} – ${scenario.oppScore} ${scenario.oppTeam}</span>
+        <span class="snap-chip">${scenario.quarter} · ${formatClock(scenario.clock)}</span>
+        <span class="snap-chip">${ordinal(scenario.down)} & ${scenario.toGo} · ${formatSpotFriendly(scenario.yardLine)}</span>
+        <span class="snap-chip">Timeouts: ${scenario.userTO}</span>
+      `;
+    }
+
+    if ($("btn-play-daily")) {
+      $("btn-play-daily").textContent = doneToday ? `Replay Today's Drive (Best: ${doneToday.score}/100)` : "Play Today's NFL Drive";
+    }
+
+    const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    let stripHtml = "";
+    for (let offset = -6; offset <= 0; offset++) {
+      const k = getTodayKey(offset);
+      const d = new Date();
+      d.setDate(d.getDate() + offset);
+      const rec = playerStats.dailyCompleted[k];
+      stripHtml += `<div class="day-box ${rec ? "done" : ""}"><span>${offset === 0 ? "Today" : dayNames[d.getDay()]}</span><strong>${rec ? (rec.won ? "✓ " + rec.score : "✗ " + rec.score) : "—"}</strong></div>`;
+    }
+    if ($("home-week-strip")) $("home-week-strip").innerHTML = stripHtml;
+
+    if ($("home-survivor-best")) $("home-survivor-best").textContent = `Best streak: ${playerStats.survivorBest}`;
+    if ($("home-boss-record")) $("home-boss-record").textContent = `Record: ${playerStats.bossWins}-${playerStats.bossLosses}`;
+    if ($("home-archive-count")) $("home-archive-count").textContent = `${window.SCENARIOS.length} Real Scenarios (2001–2025)`;
+    if ($("home-gpa-preview")) $("home-gpa-preview").textContent = `GPA: ${computeGPA(playerStats.scores)}`;
+  }
+
+  function startDaily() { launchScenario(getDailyScenario().scenario, "daily"); }
+  function startDoubleHeader() { launchScenario(getDailyScenario().scenario, "doubleheader", { dhLeg: 1, dhFirstScore: 0 }); }
+  function startSurvivor(run = 0) { launchScenario(window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)], "survivor", { survivorRun: run }); }
+  function startBoss() {
+    const pool = window.SCENARIOS.filter((s) => s.type === "comeback" || s.type === "tied");
+    launchScenario(pool[Math.floor(Math.random() * pool.length)], "boss");
+  }
+
+  function launchScenario(scenario, mode = "practice", extra = {}) {
+    if (animResetTimer) { clearTimeout(animResetTimer); animResetTimer = null; }
+    lastFieldAnim = null;
+    gameState = createGameState(scenario, mode, extra);
+    if ($("era-rules-drawer")) $("era-rules-drawer").classList.add("hidden");
+    switchView("game");
+    renderGame();
+  }
+
+  function computeDriveScore(s) {
+    if (!s.snaps.length) return 0;
+    return Math.round(s.snaps.reduce((sum, sn) => sum + (sn.pts || 80), 0) / s.snaps.length);
+  }
+
+  function matchCoachStyle(s) {
+    const t = s.tendencies;
+    const passPct = t.pass / Math.max(1, t.pass + t.run);
+    if (t.trick >= 1 || t.fourthGo >= 2) return "Dan Campbell";
+    if (t.deep >= 2 && passPct > 0.65) return "Andy Reid";
+    if (passPct >= 0.72 && t.hurry >= 2) return "Sean McVay";
+    if (passPct <= 0.42) return "Jim Harbaugh";
+    if (s.userTO === 0 && s.won) return "Bill Belichick";
+    return "Kyle Shanahan";
+  }
+
+  function finishDrive(won) {
+    const s = gameState;
+    if (!s || s.finished) return;
+    s.finished = true;
+    s.won = won;
+
+    const finalScore = Math.min(100, Math.max(15, Math.round(computeDriveScore(s) * 0.8 + (won ? 20 : 0))));
+    const percentile = Math.min(99, Math.max(5, Math.round(100 - finalScore * 0.88)));
+    const coachMatch = matchCoachStyle(s);
+    const emojiGrid = s.snaps.map((sn) => sn.emoji || "🟨").join("") || "🟩";
+
+    playerStats.totalDrives += 1;
+    if (won) playerStats.totalWins += 1;
+    if (won && !s.scenario.realCoachWon) playerStats.beatRealCoachCount += 1;
+    playerStats.scores.push(finalScore);
+    playerStats.coachTallies[coachMatch] = (playerStats.coachTallies[coachMatch] || 0) + 1;
+
+    const todayKey = getTodayKey();
+    if (s.mode === "daily") {
+      const prev = playerStats.dailyCompleted[todayKey];
+      if (!prev || finalScore > prev.score) {
+        playerStats.dailyCompleted[todayKey] = { score: finalScore, won, grid: emojiGrid, scenarioId: s.scenario.id };
+      }
+      if (playerStats.lastDailyDate !== todayKey) {
+        playerStats.streak += 1;
+        playerStats.lastDailyDate = todayKey;
+      }
+    } else if (s.mode === "survivor" && won) {
+      s.survivorRun += 1;
+      if (s.survivorRun > playerStats.survivorBest) playerStats.survivorBest = s.survivorRun;
+    } else if (s.mode === "boss") {
+      if (won) playerStats.bossWins += 1;
+      else playerStats.bossLosses += 1;
+    }
+
+    if (won && s.startWP <= 0.25) playerStats.badges.miracle = true;
+    if (won && !s.scenario.realCoachWon) playerStats.badges.rewrite = true;
+    if (finalScore >= 92) playerStats.badges.mastermind = true;
+    if (s.mode === "boss" && won) playerStats.badges.ghostbuster = true;
+    if (playerStats.survivorBest >= 3) playerStats.badges.survivor3 = true;
+    if (s.rules.season <= 2010 && won) playerStats.badges.oldschool = true;
+
+    playerStats.history.unshift({
+      date: todayKey,
+      title: `${s.scenario.season} ${s.scenario.userTeam} vs ${s.scenario.oppTeam}`,
+      mode: s.mode,
+      won,
+      score: finalScore,
+      grid: emojiGrid
+    });
+    playerStats.history = playerStats.history.slice(0, 25);
+    saveStats();
+
+    const banner = $("res-outcome-banner");
+    if (banner) {
+      banner.textContent = won ? "DRIVE VICTORY" : "DRIVE FALLS SHORT";
+      banner.className = `results-banner ${won ? "win" : "loss"}`;
+    }
+    if ($("res-scenario-name")) $("res-scenario-name").textContent = `${s.scenario.gameLabel} (${s.scenario.season}): ${s.scenario.title}`;
+    if ($("res-final-score")) $("res-final-score").textContent = `Final: ${s.scenario.userTeam} ${s.userScore} – ${s.oppScore} ${s.scenario.oppTeam} · ${s.rules.season} Rulebook`;
+    if ($("res-score-num")) $("res-score-num").textContent = `${finalScore}/100`;
+    if ($("res-percentile")) $("res-percentile").textContent = `Top ${percentile}%`;
+    if ($("res-coach-match")) $("res-coach-match").textContent = coachMatch;
+    if ($("res-emoji-grid")) $("res-emoji-grid").textContent = emojiGrid;
+    if ($("res-history-text")) $("res-history-text").textContent = s.scenario.realSummary;
+
+    const nextBtn = $("btn-res-next");
+    if (nextBtn) {
+      if (s.mode === "doubleheader" && s.dhLeg === 1) {
+        nextBtn.textContent = "Play Game 2 of Double Header →";
+        nextBtn.onclick = () => launchScenario(getDoubleHeaderSecondScenario(s.scenario.id), "doubleheader", { dhLeg: 2, dhFirstScore: finalScore });
+      } else if (s.mode === "survivor" && won) {
+        nextBtn.textContent = `Next Survivor Drive (Streak: ${s.survivorRun}) →`;
+        nextBtn.onclick = () => startSurvivor(s.survivorRun);
+      } else {
+        nextBtn.textContent = "View Season Report Card";
+        nextBtn.onclick = () => switchView("report");
+      }
+    }
+
+    if ($("btn-copy-share")) {
+      $("btn-copy-share").onclick = () => {
+        const txt = `Two-Minute Drill (${s.scenario.season} Rules)\n${s.scenario.gameLabel}: ${s.scenario.userTeam} ${s.userScore}-${s.oppScore} ${s.scenario.oppTeam} ${won ? "🏆" : "❌"}\n${emojiGrid} (${finalScore}/100 · Coach Match: ${coachMatch})`;
+        copyText(txt, $("btn-copy-share"), "Copied!");
+      };
+    }
+    if ($("btn-res-replay")) $("btn-res-replay").onclick = () => launchScenario(s.scenario, s.mode);
+    if ($("btn-res-home")) $("btn-res-home").onclick = () => switchView("home");
+    switchView("results");
+  }
+
+  function renderArchive() {
+    const eraFilter = $("filter-era") ? $("filter-era").value : "all";
+    const typeFilter = $("filter-type") ? $("filter-type").value : "all";
+    const list = window.SCENARIOS.filter((sc) => {
+      const r = window.getRulebook(sc.season, sc.isPlayoffs);
+      if (eraFilter !== "all" && r.eraBucket !== eraFilter) return false;
+      if (typeFilter !== "all" && sc.type !== typeFilter) return false;
+      return true;
+    });
+
+    if ($("archive-grid")) {
+      $("archive-grid").innerHTML = list.map((sc) => {
+        const r = window.getRulebook(sc.season, sc.isPlayoffs);
+        return `
+          <div class="archive-card" data-scid="${sc.id}">
+            <div class="hero-meta" style="margin-bottom:0.35rem">
+              <span class="pill pill-era">${sc.season} Rules</span>
+              <span class="pill pill-muted">${sc.gameLabel}</span>
+            </div>
+            <h4>${sc.userTeam} vs ${sc.oppTeam} · ${sc.title}</h4>
+            <p>${sc.userTeam} ${sc.userScore}–${sc.oppScore} ${sc.oppTeam} · ${sc.quarter} ${formatClock(sc.clock)} · ${r.summaryLine}</p>
+          </div>
+        `;
+      }).join("") || `<p class="muted">No scenarios match those filters.</p>`;
+    }
+  }
+
+  const BADGE_DEFS = [
+    { id: "miracle", title: "Miracle Worker", desc: "Win a drive starting under 25% Win Prob" },
+    { id: "rewrite", title: "History Rewritten", desc: "Win a real scenario the NFL coach lost" },
+    { id: "mastermind", title: "Offensive Mastermind", desc: "Score 92+ on a single drive" },
+    { id: "ghostbuster", title: "Ghostbuster", desc: "Defeat The Ghost in Boss Mode" },
+    { id: "survivor3", title: "Clutch Survivor", desc: "Reach a 3-game Survivor streak" },
+    { id: "oldschool", title: "Old School Rules", desc: "Win a 2001–2010 era game (30-yd KO / 20-yd TB)" }
   ];
 
-  const recs = s.scenario.receivers || [];
-  let usedRB = false;
-  let usedTE = false;
-  const offRecs = [];
-  let bracketX = null;
-
-  recs.forEach((r, idx) => {
-    let anc = recAnchors[idx] || recAnchors[0];
-    if (r.pos === "RB" && !usedRB) { anc = recAnchors[3]; usedRB = true; }
-    else if (r.pos === "TE" && !usedTE) { anc = recAnchors[4]; usedTE = true; }
-
-    const posGroup = r.pos.startsWith("WR") ? "WR" : r.pos === "TE" ? "TE" : "RB";
-    const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
-    const routeObj = routes[s.recRouteOverrides[idx] || 0] || routes[0];
-    const mScore = getReceiverMatchup(s, idx);
-    const num = r.pos === "TE" ? 87 : r.pos === "RB" ? 28 : (10 + idx * 3);
-
-    if (s.bracketedRecIdx === idx) bracketX = anc.x;
-
-    offRecs.push({
-      recIdx: idx,
-      name: shortName(r.name),
-      num,
-      routeName: routeObj.name,
-      mScore,
-      fill: matchupColor(mScore),
-      isSelected: idx === s.selectedRecIdx,
-      x: anc.x,
-      y: yForYd(losYd - anc.ydOff)
-    });
-  });
-
-  // 6. Build 11 Defenders (Above LOS)
-  const defPlayers = buildVerticalDefense(s.defLook, losYd, yForYd, W, bracketX);
-
-  // 7. Draw Routes (Pre-snap if enabled, or during pass animation)
-  const routePaths = new Map();
-  const shouldDrawRoutes = s.possession === "user" && !s.awaitingPAT &&
-    ((s.showRoutes && (s.activeCat === "pass" || s.activeCat === "rpo")) ||
-      (isAnim && ["pass", "rpo", "td"].includes(lastFieldAnim.type)));
-
-  offRecs.forEach((r) => {
-    const pts = getVerticalRouteWaypoints(r.x, r.y, r.routeName, yForYd, losYd, W);
-    routePaths.set(r.recIdx, pts);
-    if (shouldDrawRoutes) {
-      const color = r.isSelected ? "#facc15" : "rgba(255,255,255,0.42)";
-      drawRouteArrow(ctx, pts, color, r.isSelected ? 3 : 1.7, !isAnim);
-    }
-  });
-
-  // 8. Draw Offensive Linemen & Extra Blocker
-  olXs.forEach((ox, i) => {
-    const oy = yForYd(losYd - (i === 2 ? 0.9 : 1.3)) + (isAnim ? 6 * animT : 0);
-    const olFill = s.defLook.includes("Blitz") ? "#f97316" : (i % 2 === 0 ? "#22c55e" : "#eab308");
-    drawJerseyCircle(ctx, ox, oy, olNums[i], olFill, "#ffffff");
-  });
-
-  const extraAnc = usedRB ? recAnchors[4] : recAnchors[3];
-  drawJerseyCircle(ctx, extraAnc.x, yForYd(losYd - extraAnc.ydOff), usedRB ? 84 : 22, "#eab308", "#ffffff");
-
-  // QB
-  const curQbY = qbY + (isAnim ? 10 * Math.min(1, animT * 2) : 0);
-  drawJerseyCircle(ctx, qbX, curQbY, 12, "#eab308", "#ffffff", shortName(s.scenario.qb), true);
-
-  // Offensive Receivers (clickable!)
-  offRecs.forEach((r) => {
-    let rx = r.x;
-    let ry = r.y;
-    if (isAnim && routePaths.has(r.recIdx)) {
-      const moved = pointAlongPath(routePaths.get(r.recIdx), Math.min(1, animT * 1.1));
-      rx = moved[0];
-      ry = moved[1];
-    }
-    clickableReceivers.push({ recIdx: r.recIdx, x: rx, y: ry, r: 22 });
-    drawJerseyCircle(ctx, rx, ry, r.num, r.fill, "#ffffff", r.name, true, s.possession === "user" && r.isSelected);
-  });
-
-  // 9. Draw 11 Defenders
-  defPlayers.forEach((d) => {
-    let dx = d.x;
-    let dy = d.y;
-    if (isAnim) {
-      if (d.pos === "DE" || d.pos === "DT" || d.blitz) {
-        const rt = Math.min(1, animT * 0.9);
-        dx = d.x + (qbX - d.x) * rt * 0.4;
-        dy = d.y + (curQbY - d.y) * rt * 0.4;
-      } else if (d.pos.startsWith("CB") || d.pos.endsWith("S")) {
-        dy = d.y - 36 * animT; // backpedal upfield
-      } else {
-        dy = d.y - 16 * animT;
-      }
-    }
-    const defFill = d.blitz ? "#ef4444" : (d.pos.startsWith("CB") || d.pos.endsWith("S") ? "#eab308" : "#22c55e");
-    drawJerseyCircle(ctx, dx, dy, d.num, defFill, "#0f172a", d.label, false);
-  });
-
-  // 10. Ball / Play Arc
-  if (isAnim) {
-    const a = lastFieldAnim;
-    const isAerial = ["pass", "rpo", "fg", "punt", "td"].includes(a.type);
-    const sx = qbX;
-    const sy = isAerial ? curQbY : losY;
-    const targetRec = offRecs[s.selectedRecIdx];
-    const ex = isAerial && targetRec && a.type !== "fg" ? targetRec.x : W * 0.5;
-    const ey = yForYd(a.endYd);
-
-    const cx = sx + (ex - sx) * animT;
-    const cy = sy + (ey - sy) * animT;
-
-    ctx.save();
-    ctx.strokeStyle = a.type === "turnover" ? "#ef4444" : "#facc15";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(cx, cy);
-    ctx.stroke();
-
-    ctx.fillStyle = "#92400e";
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy, 5.5, 9, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  } else {
-    ctx.save();
-    ctx.fillStyle = "#92400e";
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.ellipse(W * 0.5, losY, 5, 8, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-}
-
-// -------------------- GAMEPLAY RENDERER --------------------
-function renderGame() {
-  const s = gameState;
-  if (!s) return;
-
-  // Broadcast Topbar subtitle
-  const modeSubs = {
-    daily: "DAILY DRIVE",
-    doubleheader: `DOUBLE HEADER · GAME ${s.dhLeg}`,
-    survivor: `SURVIVOR · ${s.survivorRun} WINS`,
-    boss: "BOSS BATTLE · THE GHOST",
-    practice: `${s.scenario.season} ARCHIVE`
-  };
-  $("topbar-sub").textContent = modeSubs[s.mode] || "2001–2026 HISTORICAL EDITION";
-
-  // Broadcast Scoreboard
-  $("sb-away-abbr").textContent = s.scenario.userTeam;
-  $("sb-away-score").textContent = s.userScore;
-  $("sb-away-tos").innerHTML = renderTimeoutBars(s.userTO);
-  $("poss-user").classList.toggle("hidden", s.possession !== "user");
-
-  $("sb-home-abbr").textContent = s.scenario.oppTeam;
-  $("sb-home-score").textContent = s.oppScore;
-  $("sb-home-tos").innerHTML = renderTimeoutBars(s.oppTO);
-  $("poss-opp").classList.toggle("hidden", s.possession !== "opp");
-
-  $("sb-qtr").textContent = s.quarter;
-  $("sb-clock").textContent = formatClock(s.clock);
-
-  // Era Rules Strip & Drawer
-  $("era-banner-year").textContent = `${s.rules.season} NFL Rules`;
-  $("era-banner-summary").textContent = s.rules.summaryLine;
-  $("era-rules-drawer").innerHTML = `
-    <div class="rule-pill-box"><span>Kickoff Spot</span><strong>Own ${s.rules.kickoffSpot}${s.rules.dynamicKickoff ? " (Dynamic)" : ""}</strong></div>
-    <div class="rule-pill-box"><span>Touchback Spot</span><strong>Own ${s.rules.touchbackSpot}-yd line</strong></div>
-    <div class="rule-pill-box"><span>Extra Point (PAT)</span><strong>${s.rules.patKickYards} yds (${Math.round(s.rules.patMakeProb * 100)}%)</strong></div>
-    <div class="rule-pill-box"><span>Onside Kick</span><strong>${s.rules.onsideRule}</strong></div>
-    <div class="rule-pill-box"><span>Overtime</span><strong>${s.rules.otRule}</strong></div>
-    <div class="rule-pill-box"><span>Def 2-Pt Return</span><strong>${s.rules.defCanReturn2Pt ? "Legal (2 pts)" : "Dead ball"}</strong></div>
-  `;
-
-  // Field HUD
-  const offTeam = s.possession === "user" ? s.scenario.userTeam : s.scenario.oppTeam;
-  const defTeam = s.possession === "user" ? s.scenario.oppTeam : s.scenario.userTeam;
-  const toGoLabel = s.yardLine + s.toGo >= 100 ? "Goal" : s.toGo;
-  const spotLabel = formatSpotFriendly(s.yardLine, offTeam, defTeam);
-  const clkLabel = s.clockRunning ? "clock running" : "clock stopped";
-
-  $("sb-down").textContent = s.awaitingPAT
-    ? `PAT / 2-PT TRY · ${s.scenario.userTeam}`
-    : `${ordinal(s.down)} & ${toGoLabel} · ${spotLabel} · ${clkLabel}`;
-  $("yc-spot").textContent = `${ordinal(s.down)} & ${toGoLabel} · ${spotLabel}`;
-  $("def-look-badge").textContent = s.possession === "user" ? s.defLook : `${s.scenario.oppTeam} Off`;
-  $("wp-val").textContent = `${Math.round(s.currentWP * 100)}%`;
-
-  // Post-Play Broadcast Feedback & Critique Card
-  const lastSnap = s.snaps[s.snaps.length - 1];
-  if (lastSnap) {
-    const wpBeforePct = Math.round(lastSnap.wpBefore * 100);
-    const wpAfterPct = Math.round(lastSnap.wpAfter * 100);
-    const dPct = wpAfterPct - wpBeforePct;
-
-    $("fb-yd-head").textContent = lastSnap.ydHead || lastSnap.callName.toUpperCase();
-    const dBox = $("fb-delta-box");
-    dBox.textContent = dPct > 0 ? `+${dPct}` : String(dPct);
-    dBox.className = `fb-delta-box ${dPct > 0 ? "pos" : dPct < 0 ? "neg" : "neu"}`;
-    $("fb-desc").textContent = lastSnap.text;
-    $("fb-wp-line").textContent = `Win chance ${wpBeforePct}% → ${wpAfterPct}%`;
-
-    const critWrap = $("fb-critique");
-    critWrap.classList.remove("hidden");
-    const cBadge = $("crit-badge");
-    cBadge.textContent = lastSnap.symbol;
-    cBadge.className = `crit-badge crit-${lastSnap.color}`;
-
-    const lossPct = ((lastSnap.wpLoss || 0) * 100).toFixed(1);
-    if (lastSnap.color === "green") {
-      $("crit-title").innerHTML = `Your call: <strong>${lastSnap.grade.toLowerCase()}</strong>.`;
-      $("crit-body").textContent = `${lastSnap.callName} maximizes win probability from this down, distance, and clock. NFL play-callers make a similar call ~${lastSnap.nflFreq || 55}% of the time here.`;
-    } else {
-      $("crit-title").innerHTML = `Your call: ${lastSnap.grade.toLowerCase()}; <strong>${lastSnap.bestPlayName}</strong> was better (+${lossPct}% win chance).`;
-      $("crit-body").textContent = `${lastSnap.bestPlayName} wins more simulated games against ${s.defLook} from this down, distance, and clock than ${lastSnap.callName}. NFL play-callers make your call ~${lastSnap.nflFreq || 18}% of the time here.`;
-    }
-  } else {
-    $("fb-yd-head").textContent = `${s.scenario.gameLabel.toUpperCase()} · ${s.scenario.season}`;
-    $("fb-delta-box").textContent = `${Math.round(s.currentWP * 100)}%`;
-    $("fb-delta-box").className = "fb-delta-box neu";
-    $("fb-desc").textContent = s.defIntentNote || `${s.scenario.userTeam} takes over with ${formatClock(s.clock)} left. Defense shows ${s.defLook}.`;
-    $("fb-wp-line").textContent = `Starting Win chance ${Math.round(s.currentWP * 100)}% · Tap a receiver on the field to adjust routes`;
-    $("fb-critique").classList.add("hidden");
+  function computeGPA(scores) {
+    if (!scores.length) return "—";
+    const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+    if (avg >= 93) return "A+";
+    if (avg >= 88) return "A";
+    if (avg >= 83) return "A-";
+    if (avg >= 78) return "B+";
+    if (avg >= 72) return "B";
+    if (avg >= 65) return "C+";
+    return "C";
   }
 
-  // Routes toggle button
-  const drawBtn = $("btn-toggle-drawing");
-  drawBtn.classList.toggle("active", s.showRoutes);
-  drawBtn.textContent = s.showRoutes ? "✓ Routes" : "Routes";
-
-  // Console visibility
-  const isPAT = s.awaitingPAT;
-  const isDef = !isPAT && s.possession === "opp";
-  const isOff = !isPAT && s.possession === "user";
-
-  $("tempo-row").classList.toggle("hidden", !isOff);
-  $("cat-tabs").classList.toggle("hidden", !isOff);
-  $("route-bar").classList.toggle("hidden", !(isOff && (s.activeCat === "pass" || s.activeCat === "rpo")));
-  $("plays-grid").classList.toggle("hidden", !isOff);
-  $("defense-console").classList.toggle("hidden", !isDef);
-  $("pat-console").classList.toggle("hidden", !isPAT);
-
-  if (isOff) renderOffenseConsole(s);
-  if (isDef) renderDefenseConsole(s);
-  if (isPAT) renderPATConsole(s);
-
-  // Play-by-Play Log
-  $("log-play-count").textContent = `${s.snaps.length} snap${s.snaps.length === 1 ? "" : "s"}`;
-  $("play-log-list").innerHTML = s.snaps.slice().reverse().map((sn) => `
-    <div class="log-item">
-      <div>
-        <span class="crit-badge crit-${sn.color}" style="margin-right:6px">${sn.symbol}</span>
-        <strong>${sn.callName}:</strong> ${sn.text}
-      </div>
-      <span class="muted">${Math.round(sn.wpAfter * 100)}%</span>
-    </div>
-  `).join("") || `<div class="muted">Select a play to snap the ball.</div>`;
-
-  drawField(s);
-}
-
-function renderOffenseConsole(s) {
-  document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.tempo === s.tempo);
-  });
-  $("btn-timeout").disabled = s.userTO <= 0;
-  $("btn-timeout").textContent = `TO (${s.userTO})`;
-  $("btn-spike").disabled = !s.clockRunning || s.down >= 4;
-
-  document.querySelectorAll(".cat-tab").forEach((tab) => {
-    tab.classList.toggle("active", tab.dataset.cat === s.activeCat);
-  });
-
-  $("btn-pa-toggle").textContent = `Play Action: ${s.playAction ? "ON" : "OFF"}`;
-  $("btn-oob-toggle").textContent = `Sideline: ${s.sidelineFocus ? "ON" : "OFF"}`;
-
-  $("receivers-row").innerHTML = s.scenario.receivers.map((r, i) => {
-    const posGroup = r.pos.startsWith("WR") ? "WR" : r.pos === "TE" ? "TE" : "RB";
-    const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
-    const activeRoute = routes[s.recRouteOverrides[i] || 0] || routes[0];
-    const mColor = matchupColor(getReceiverMatchup(s, i));
-    const bracketTag = s.bracketedRecIdx === i ? " · 2x" : "";
-    return `
-      <div class="rec-card ${i === s.selectedRecIdx ? "selected" : ""}" data-rec="${i}">
-        <div class="rec-name">
-          <span>${shortName(r.name)}${bracketTag}</span>
-          <span class="rec-dot" style="background:${mColor}"></span>
-        </div>
-        <div class="rec-meta">${r.pos} · <strong>${activeRoute.name}</strong></div>
-      </div>
-    `;
-  }).join("");
-
-  const plays = OFFENSE_PLAYS.filter((p) => p.cat === s.activeCat);
-  const fgDist = 100 - s.yardLine + 17;
-  $("plays-grid").innerHTML = plays.map((p) => {
-    let sub = p.desc;
-    if (p.id === "field_goal") {
-      const pct = Math.round(fgMakeProbability(fgDist, s.scenario.kickerRange || 54) * 100);
-      sub = `${fgDist}-yd attempt · ~${pct}% make rate`;
-    } else if (p.id === "onside_kick") {
-      sub = `${s.rules.season} rule: ${Math.round(s.rules.onsideProb * 100)}% recovery`;
-    }
-    return `
-      <button class="play-btn" data-play="${p.id}">
-        <strong>${p.name}</strong>
-        <span>${sub}</span>
-      </button>
-    `;
-  }).join("");
-}
-
-function renderDefenseConsole(s) {
-  $("btn-def-timeout").disabled = s.userTO <= 0;
-  $("btn-def-timeout").textContent = `Timeout (${s.userTO})`;
-  $("def-plays-grid").innerHTML = DEFENSE_PLAYS.map((d) => `
-    <button class="play-btn" data-def="${d.id}">
-      <strong>${d.name}</strong>
-      <span>${d.desc}</span>
-    </button>
-  `).join("");
-}
-
-function renderPATConsole(s) {
-  $("pat-title").textContent = `Touchdown ${s.scenario.userTeam}! (${s.userScore}–${s.oppScore})`;
-  $("pat-era-note").textContent = `${s.rules.season} NFL Rule: Extra Point is a ${s.rules.patKickYards}-yard kick (${Math.round(s.rules.patMakeProb * 100)}% avg).`;
-  $("btn-kick-pat").textContent = `Kick ${s.rules.patKickYards}-Yd PAT`;
-}
-
-// -------------------- DAILY, HOME, RESULTS, ARCHIVE & REPORT CARD --------------------
-function getTodayKey(offsetDays = 0) {
-  const d = new Date();
-  d.setDate(d.getDate() + offsetDays);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
-function getDailyScenario(dateKey = getTodayKey()) {
-  let hash = 0;
-  for (let i = 0; i < dateKey.length; i++) hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
-  const idx = hash % window.SCENARIOS.length;
-  const dayNum = Math.max(1, Math.floor((new Date(dateKey + "T00:00:00") - new Date("2025-01-01T00:00:00")) / 86400000) + 1);
-  return { scenario: window.SCENARIOS[idx], dayNum };
-}
-
-function getDoubleHeaderSecondScenario(firstId) {
-  const pool = window.SCENARIOS.filter((sc) => sc.id !== firstId);
-  const key = getTodayKey() + "-dh2";
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
-  return pool[hash % pool.length];
-}
-
-function switchView(viewName) {
-  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
-  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
-  const target = $(`view-${viewName}`);
-  if (target) target.classList.add("active");
-  const navBtn = document.querySelector(`.nav-btn[data-view="${viewName}"]`);
-  if (navBtn) navBtn.classList.add("active");
-
-  if (viewName === "home") {
-    $("topbar-sub").textContent = "2001–2026 HISTORICAL EDITION";
-    renderHome();
-  }
-  if (viewName === "practice") renderArchive();
-  if (viewName === "report") renderReportCard();
-  window.scrollTo({ top: 0, behavior: "smooth" });
-}
-
-function renderHome() {
-  const { scenario, dayNum } = getDailyScenario();
-  const rules = window.getRulebook(scenario.season, scenario.isPlayoffs);
-  const doneToday = playerStats.dailyCompleted[getTodayKey()];
-
-  $("home-daily-num").textContent = `Today's Drive · No. ${dayNum}`;
-  $("home-daily-type").textContent = scenario.gameLabel;
-  $("home-daily-era").textContent = `${scenario.season} Rules`;
-  $("home-daily-title").textContent = `${scenario.userTeam} vs ${scenario.oppTeam}: ${scenario.title}`;
-  $("home-daily-sub").textContent = `${scenario.date} · QB: ${scenario.qb} · Coach: ${scenario.coach} · ${rules.summaryLine}`;
-
-  $("home-daily-snapshot").innerHTML = `
-    <span class="snap-chip">${scenario.userTeam} ${scenario.userScore} – ${scenario.oppScore} ${scenario.oppTeam}</span>
-    <span class="snap-chip">${scenario.quarter} · ${formatClock(scenario.clock)}</span>
-    <span class="snap-chip">${ordinal(scenario.down)} & ${scenario.toGo} · ${formatSpotFriendly(scenario.yardLine, scenario.userTeam, scenario.oppTeam)}</span>
-    <span class="snap-chip">Timeouts: ${scenario.userTO}</span>
-  `;
-
-  $("btn-play-daily").textContent = doneToday ? `Replay Today's Drive (Best: ${doneToday.score}/100)` : "Play Today's NFL Drive";
-
-  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  let stripHtml = "";
-  for (let offset = -6; offset <= 0; offset++) {
-    const k = getTodayKey(offset);
-    const d = new Date();
-    d.setDate(d.getDate() + offset);
-    const rec = playerStats.dailyCompleted[k];
-    stripHtml += `<div class="day-box ${rec ? "done" : ""}"><span>${offset === 0 ? "Today" : dayNames[d.getDay()]}</span><strong>${rec ? (rec.won ? "✓ " + rec.score : "✗ " + rec.score) : "—"}</strong></div>`;
-  }
-  $("home-week-strip").innerHTML = stripHtml;
-
-  $("home-survivor-best").textContent = `Best streak: ${playerStats.survivorBest}`;
-  $("home-boss-record").textContent = `Record: ${playerStats.bossWins}-${playerStats.bossLosses}`;
-  $("home-archive-count").textContent = `${window.SCENARIOS.length} Real Scenarios (2001–2025)`;
-  $("home-gpa-preview").textContent = `GPA: ${computeGPA(playerStats.scores)}`;
-}
-
-function startDaily() { launchScenario(getDailyScenario().scenario, "daily"); }
-function startDoubleHeader() { launchScenario(getDailyScenario().scenario, "doubleheader", { dhLeg: 1, dhFirstScore: 0 }); }
-function startSurvivor(run = 0) { launchScenario(window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)], "survivor", { survivorRun: run }); }
-function startBoss() {
-  const pool = window.SCENARIOS.filter((s) => s.type === "comeback" || s.type === "tied");
-  launchScenario(pool[Math.floor(Math.random() * pool.length)], "boss");
-}
-
-function launchScenario(scenario, mode = "practice", extra = {}) {
-  if (animResetTimer) { clearTimeout(animResetTimer); animResetTimer = null; }
-  lastFieldAnim = null;
-  gameState = createGameState(scenario, mode, extra);
-  $("era-rules-drawer").classList.add("hidden");
-  switchView("game");
-  renderGame();
-}
-
-function computeDriveScore(s) {
-  if (!s.snaps.length) return 0;
-  return Math.round(s.snaps.reduce((sum, sn) => sum + (sn.pts || 80), 0) / s.snaps.length);
-}
-
-function matchCoachStyle(s) {
-  const t = s.tendencies;
-  const passPct = t.pass / Math.max(1, t.pass + t.run);
-  if (t.trick >= 1 || t.fourthGo >= 2) return "Dan Campbell";
-  if (t.deep >= 2 && passPct > 0.65) return "Andy Reid";
-  if (passPct >= 0.72 && t.hurry >= 2) return "Sean McVay";
-  if (passPct <= 0.42) return "Jim Harbaugh";
-  if (s.userTO === 0 && s.won) return "Bill Belichick";
-  return "Kyle Shanahan";
-}
-
-function finishDrive(won) {
-  const s = gameState;
-  if (!s || s.finished) return;
-  s.finished = true;
-  s.won = won;
-
-  const finalScore = Math.min(100, Math.max(15, Math.round(computeDriveScore(s) * 0.8 + (won ? 20 : 0))));
-  const percentile = Math.min(99, Math.max(5, Math.round(100 - finalScore * 0.88)));
-  const coachMatch = matchCoachStyle(s);
-  const emojiGrid = s.snaps.map((sn) => sn.emoji || "🟨").join("") || "🟩";
-
-  playerStats.totalDrives += 1;
-  if (won) playerStats.totalWins += 1;
-  if (won && !s.scenario.realCoachWon) playerStats.beatRealCoachCount += 1;
-  playerStats.scores.push(finalScore);
-  playerStats.coachTallies[coachMatch] = (playerStats.coachTallies[coachMatch] || 0) + 1;
-
-  const todayKey = getTodayKey();
-  if (s.mode === "daily") {
-    const prev = playerStats.dailyCompleted[todayKey];
-    if (!prev || finalScore > prev.score) {
-      playerStats.dailyCompleted[todayKey] = { score: finalScore, won, grid: emojiGrid, scenarioId: s.scenario.id };
-    }
-    if (playerStats.lastDailyDate !== todayKey) {
-      playerStats.streak += 1;
-      playerStats.lastDailyDate = todayKey;
-    }
-  } else if (s.mode === "survivor" && won) {
-    s.survivorRun += 1;
-    if (s.survivorRun > playerStats.survivorBest) playerStats.survivorBest = s.survivorRun;
-  } else if (s.mode === "boss") {
-    if (won) playerStats.bossWins += 1;
-    else playerStats.bossLosses += 1;
-  }
-
-  if (won && s.startWP <= 0.25) playerStats.badges.miracle = true;
-  if (won && !s.scenario.realCoachWon) playerStats.badges.rewrite = true;
-  if (finalScore >= 92) playerStats.badges.mastermind = true;
-  if (s.mode === "boss" && won) playerStats.badges.ghostbuster = true;
-  if (playerStats.survivorBest >= 3) playerStats.badges.survivor3 = true;
-  if (s.rules.season <= 2010 && won) playerStats.badges.oldschool = true;
-
-  playerStats.history.unshift({
-    date: todayKey,
-    title: `${s.scenario.season} ${s.scenario.userTeam} vs ${s.scenario.oppTeam}`,
-    mode: s.mode,
-    won,
-    score: finalScore,
-    grid: emojiGrid
-  });
-  playerStats.history = playerStats.history.slice(0, 25);
-  saveStats();
-
-  const banner = $("res-outcome-banner");
-  banner.textContent = won ? "DRIVE VICTORY" : "DRIVE FALLS SHORT";
-  banner.className = `results-banner ${won ? "win" : "loss"}`;
-  $("res-scenario-name").textContent = `${s.scenario.gameLabel} (${s.scenario.season}): ${s.scenario.title}`;
-  $("res-final-score").textContent = `Final: ${s.scenario.userTeam} ${s.userScore} – ${s.oppScore} ${s.scenario.oppTeam} · ${s.rules.season} Rulebook`;
-  $("res-score-num").textContent = `${finalScore}/100`;
-  $("res-percentile").textContent = `Top ${percentile}%`;
-  $("res-coach-match").textContent = coachMatch;
-  $("res-emoji-grid").textContent = emojiGrid;
-  $("res-history-text").textContent = s.scenario.realSummary;
-
-  const nextBtn = $("btn-res-next");
-  if (s.mode === "doubleheader" && s.dhLeg === 1) {
-    nextBtn.textContent = "Play Game 2 of Double Header →";
-    nextBtn.onclick = () => launchScenario(getDoubleHeaderSecondScenario(s.scenario.id), "doubleheader", { dhLeg: 2, dhFirstScore: finalScore });
-  } else if (s.mode === "survivor" && won) {
-    nextBtn.textContent = `Next Survivor Drive (Streak: ${s.survivorRun}) →`;
-    nextBtn.onclick = () => startSurvivor(s.survivorRun);
-  } else {
-    nextBtn.textContent = "View Season Report Card";
-    nextBtn.onclick = () => switchView("report");
-  }
-
-  $("btn-copy-share").onclick = () => {
-    const txt = `Two-Minute Drill (${s.scenario.season} Rules)\n${s.scenario.gameLabel}: ${s.scenario.userTeam} ${s.userScore}-${s.oppScore} ${s.scenario.oppTeam} ${won ? "🏆" : "❌"}\n${emojiGrid} (${finalScore}/100 · Coach Match: ${coachMatch})`;
-    copyText(txt, $("btn-copy-share"), "Copied!");
-  };
-  $("btn-res-replay").onclick = () => launchScenario(s.scenario, s.mode);
-  $("btn-res-home").onclick = () => switchView("home");
-  switchView("results");
-}
-
-function renderArchive() {
-  const eraFilter = $("filter-era").value;
-  const typeFilter = $("filter-type").value;
-  const list = window.SCENARIOS.filter((sc) => {
-    const r = window.getRulebook(sc.season, sc.isPlayoffs);
-    if (eraFilter !== "all" && r.eraBucket !== eraFilter) return false;
-    if (typeFilter !== "all" && sc.type !== typeFilter) return false;
-    return true;
-  });
-
-  $("archive-grid").innerHTML = list.map((sc) => {
-    const r = window.getRulebook(sc.season, sc.isPlayoffs);
-    return `
-      <div class="archive-card" data-scid="${sc.id}">
-        <div class="hero-meta" style="margin-bottom:0.35rem">
-          <span class="pill pill-era">${sc.season} Rules</span>
-          <span class="pill pill-muted">${sc.gameLabel}</span>
-        </div>
-        <h4>${sc.userTeam} vs ${sc.oppTeam} · ${sc.title}</h4>
-        <p>${sc.userTeam} ${sc.userScore}–${sc.oppScore} ${sc.oppTeam} · ${sc.quarter} ${formatClock(sc.clock)} · ${r.summaryLine}</p>
-      </div>
-    `;
-  }).join("") || `<p class="muted">No scenarios match those filters.</p>`;
-}
-
-const BADGE_DEFS = [
-  { id: "miracle", title: "Miracle Worker", desc: "Win a drive starting under 25% Win Prob" },
-  { id: "rewrite", title: "History Rewritten", desc: "Win a real scenario the NFL coach lost" },
-  { id: "mastermind", title: "Offensive Mastermind", desc: "Score 92+ on a single drive" },
-  { id: "ghostbuster", title: "Ghostbuster", desc: "Defeat The Ghost in Boss Mode" },
-  { id: "survivor3", title: "Clutch Survivor", desc: "Reach a 3-game Survivor streak" },
-  { id: "oldschool", title: "Old School Rules", desc: "Win a 2001–2010 era game (30-yd KO / 20-yd TB)" }
-];
-
-function computeGPA(scores) {
-  if (!scores.length) return "—";
-  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
-  if (avg >= 93) return "A+";
-  if (avg >= 88) return "A";
-  if (avg >= 83) return "A-";
-  if (avg >= 78) return "B+";
-  if (avg >= 72) return "B";
-  if (avg >= 65) return "C+";
-  return "C";
-}
-
-function renderReportCard() {
-  const st = playerStats;
-  const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
-  const winRate = st.totalDrives ? Math.round((st.totalWins / st.totalDrives) * 100) : 0;
-
-  $("rc-gpa").textContent = computeGPA(st.scores);
-  $("rc-total").textContent = st.totalDrives;
-  $("rc-winrate").textContent = `${winRate}%`;
-  $("rc-avg").textContent = `${avg}/100`;
-  $("rc-beat-coach").textContent = `${st.beatRealCoachCount}×`;
-
-  $("rc-badges").innerHTML = BADGE_DEFS.map((b) => `
-    <div class="badge-item ${st.badges[b.id] ? "unlocked" : ""}">
-      <strong>${st.badges[b.id] ? "🏅 " : "🔒 "}${b.title}</strong>
-      <span>${b.desc}</span>
-    </div>
-  `).join("");
-
-  const coaches = Object.entries(st.coachTallies).sort((a, b) => b[1] - a[1]);
-  $("rc-coaches").innerHTML = coaches.length
-    ? coaches.map(([name, cnt]) => `<span class="snap-chip">${name} (${cnt})</span>`).join("")
-    : `<span class="muted">Complete a drive to unlock your NFL coach comp.</span>`;
-
-  $("rc-history").innerHTML = st.history.map((h) => `
-    <div class="log-item">
-      <div><strong>${h.title}</strong> <span class="muted">(${h.mode})</span></div>
-      <div>${h.grid} · <strong>${h.won ? "W" : "L"} ${h.score}</strong></div>
-    </div>
-  `).join("") || `<div class="muted">No completed drives yet.</div>`;
-}
-
-// -------------------- HELPERS --------------------
-function logSnap(s, entry) { s.snaps.push(entry); }
-
-function shortName(full) {
-  if (!full) return "";
-  const parts = full.trim().split(" ");
-  if (parts.length < 2) return full;
-  return `${parts[0][0]}. ${parts.slice(1).join(" ")}`;
-}
-
-function formatClock(sec) {
-  const clamped = Math.max(0, Math.floor(sec));
-  return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
-}
-
-function formatSpotFriendly(yd) {
-  if (yd === 50) return "the 50";
-  if (yd < 50) return `own ${yd}`;
-  return `their ${100 - yd}`;
-}
-
-function renderTimeoutBars(count) {
-  let html = "";
-  for (let i = 0; i < 3; i++) html += `<span class="to-bar ${i < count ? "" : "used"}"></span>`;
-  return html;
-}
-
-function ordinal(n) { return n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : "4th"; }
-
-function copyText(text, btn, doneLabel) {
-  navigator.clipboard?.writeText(text).then(() => {
-    const orig = btn.textContent;
-    btn.textContent = doneLabel;
-    setTimeout(() => (btn.textContent = orig), 1800);
-  }).catch(() => alert(text));
-}
-
-function selectOrCycleReceiver(idx) {
-  if (!gameState) return;
-  if (gameState.selectedRecIdx === idx) {
-    const rec = gameState.scenario.receivers[idx];
-    const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
-    const len = (ROUTE_TREES[posGroup] || ROUTE_TREES.WR).length;
-    gameState.recRouteOverrides[idx] = ((gameState.recRouteOverrides[idx] || 0) + 1) % len;
-  } else {
-    gameState.selectedRecIdx = idx;
-  }
-  renderGame();
-}
-
-// -------------------- EVENT WIRING & INIT --------------------
-document.addEventListener("DOMContentLoaded", () => {
-  $("nav-home").addEventListener("click", () => switchView("home"));
-  $("brand-center").addEventListener("click", () => switchView("home"));
-
-  document.querySelectorAll(".nav-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const v = btn.dataset.view;
-      if (v === "daily") startDaily();
-      else if (v === "survivor") startSurvivor(0);
-      else if (v === "boss") startBoss();
-      else switchView(v);
-    });
-  });
-
-  $("btn-play-daily").addEventListener("click", startDaily);
-  $("btn-play-doubleheader").addEventListener("click", startDoubleHeader);
-  document.querySelectorAll(".mode-card").forEach((card) => {
-    card.addEventListener("click", () => {
-      const m = card.dataset.launch;
-      if (m === "survivor") startSurvivor(0);
-      else if (m === "boss") startBoss();
-      else switchView(m);
-    });
-  });
-
-  $("btn-toggle-rules").addEventListener("click", () => $("era-rules-drawer").classList.toggle("hidden"));
-  $("btn-toggle-drawing").addEventListener("click", () => {
-    if (!gameState) return;
-    gameState.showRoutes = !gameState.showRoutes;
-    renderGame();
-  });
-
-  // Tap directly on any offensive receiver on the field canvas!
-  $("field-canvas").addEventListener("click", (e) => {
-    if (!gameState || gameState.possession !== "user" || gameState.awaitingPAT) return;
-    const canvas = $("field-canvas");
-    const rect = canvas.getBoundingClientRect();
-    const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
-    const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
-    for (const r of clickableReceivers) {
-      if (Math.hypot(x - r.x, y - r.y) <= r.r) {
-        selectOrCycleReceiver(r.recIdx);
-        return;
-      }
-    }
-  });
-
-  document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      if (!gameState) return;
-      gameState.tempo = btn.dataset.tempo;
-      renderGame();
-    });
-  });
-
-  $("btn-timeout").addEventListener("click", () => handleClockAction("timeout"));
-  $("btn-def-timeout").addEventListener("click", () => handleClockAction("timeout"));
-  $("btn-spike").addEventListener("click", () => handleClockAction("spike"));
-  $("btn-kneel").addEventListener("click", () => handleClockAction("kneel"));
-
-  document.querySelectorAll(".cat-tab").forEach((tab) => {
-    tab.addEventListener("click", () => {
-      if (!gameState) return;
-      gameState.activeCat = tab.dataset.cat;
-      renderGame();
-    });
-  });
-
-  $("btn-pa-toggle").addEventListener("click", () => {
-    if (!gameState) return;
-    gameState.playAction = !gameState.playAction;
-    renderGame();
-  });
-  $("btn-oob-toggle").addEventListener("click", () => {
-    if (!gameState) return;
-    gameState.sidelineFocus = !gameState.sidelineFocus;
-    renderGame();
-  });
-
-  $("receivers-row").addEventListener("click", (e) => {
-    const card = e.target.closest(".rec-card");
-    if (card) selectOrCycleReceiver(Number(card.dataset.rec));
-  });
-
-  $("plays-grid").addEventListener("click", (e) => {
-    const btn = e.target.closest(".play-btn");
-    if (btn) callOffensePlay(btn.dataset.play);
-  });
-  $("def-plays-grid").addEventListener("click", (e) => {
-    const btn = e.target.closest(".play-btn");
-    if (btn) callDefensePlay(btn.dataset.def);
-  });
-  $("btn-sim-def-drive").addEventListener("click", simRestOfDefenseDrive);
-
-  $("btn-kick-pat").addEventListener("click", () => resolvePAT("pat"));
-  $("btn-go-2pt-pass").addEventListener("click", () => resolvePAT("2pt_pass"));
-  $("btn-go-2pt-run").addEventListener("click", () => resolvePAT("2pt_run"));
-
-  $("filter-era").addEventListener("change", renderArchive);
-  $("filter-type").addEventListener("change", renderArchive);
-  $("btn-random-scenario").addEventListener("click", () => {
-    launchScenario(window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)], "practice");
-  });
-  $("archive-grid").addEventListener("click", (e) => {
-    const card = e.target.closest(".archive-card");
-    if (!card) return;
-    const sc = window.SCENARIOS.find((x) => x.id === card.dataset.scid);
-    if (sc) launchScenario(sc, "practice");
-  });
-
-  $("btn-share-report").addEventListener("click", () => {
+  function renderReportCard() {
     const st = playerStats;
     const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
-    const txt = `Two-Minute Drill (2001–2026) Report Card\nGPA: ${computeGPA(st.scores)} · Drives: ${st.totalDrives} · Avg: ${avg}/100 · Survivor Best: ${st.survivorBest} · Boss: ${st.bossWins}-${st.bossLosses}`;
-    copyText(txt, $("btn-share-report"), "Copied!");
-  });
-  $("btn-reset-stats").addEventListener("click", () => {
-    if (confirm("Reset all local stats, streaks, and badges?")) {
-      playerStats = defaultStats();
-      saveStats();
-      renderReportCard();
-    }
-  });
+    const winRate = st.totalDrives ? Math.round((st.totalWins / st.totalDrives) * 100) : 0;
 
-  renderHome();
-});
+    if ($("rc-gpa")) $("rc-gpa").textContent = computeGPA(st.scores);
+    if ($("rc-total")) $("rc-total").textContent = st.totalDrives;
+    if ($("rc-winrate")) $("rc-winrate").textContent = `${winRate}%`;
+    if ($("rc-avg")) $("rc-avg").textContent = `${avg}/100`;
+    if ($("rc-beat-coach")) $("rc-beat-coach").textContent = `${st.beatRealCoachCount}×`;
+
+    if ($("rc-badges")) {
+      $("rc-badges").innerHTML = BADGE_DEFS.map((b) => `
+        <div class="badge-item ${st.badges[b.id] ? "unlocked" : ""}">
+          <strong>${st.badges[b.id] ? "🏅 " : "🔒 "}${b.title}</strong>
+          <span>${b.desc}</span>
+        </div>
+      `).join("");
+    }
+
+    const coaches = Object.entries(st.coachTallies).sort((a, b) => b[1] - a[1]);
+    if ($("rc-coaches")) {
+      $("rc-coaches").innerHTML = coaches.length
+        ? coaches.map(([name, cnt]) => `<span class="snap-chip">${name} (${cnt})</span>`).join("")
+        : `<span class="muted">Complete a drive to unlock your NFL coach comp.</span>`;
+    }
+
+    if ($("rc-history")) {
+      $("rc-history").innerHTML = st.history.map((h) => `
+        <div class="log-item">
+          <div><strong>${h.title}</strong> <span class="muted">(${h.mode})</span></div>
+          <div>${h.grid} · <strong>${h.won ? "W" : "L"} ${h.score}</strong></div>
+        </div>
+      `).join("") || `<div class="muted">No completed drives yet.</div>`;
+    }
+  }
+
+  // -------------------- HELPERS --------------------
+  function logSnap(s, entry) { s.snaps.push(entry); }
+
+  function shortName(full) {
+    if (!full) return "";
+    const parts = full.trim().split(" ");
+    if (parts.length < 2) return full;
+    return `${parts[0][0]}. ${parts.slice(1).join(" ")}`;
+  }
+
+  function formatClock(sec) {
+    const clamped = Math.max(0, Math.floor(sec));
+    return `${Math.floor(clamped / 60)}:${String(clamped % 60).padStart(2, "0")}`;
+  }
+
+  function formatSpotFriendly(yd) {
+    if (yd === 50) return "the 50";
+    if (yd < 50) return `own ${yd}`;
+    return `their ${100 - yd}`;
+  }
+
+  function renderTimeoutBars(count) {
+    let html = "";
+    for (let i = 0; i < 3; i++) html += `<span class="to-bar ${i < count ? "" : "used"}"></span>`;
+    return html;
+  }
+
+  function ordinal(n) { return n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : "4th"; }
+
+  function copyText(text, btn, doneLabel) {
+    navigator.clipboard?.writeText(text).then(() => {
+      const orig = btn.textContent;
+      btn.textContent = doneLabel;
+      setTimeout(() => (btn.textContent = orig), 1800);
+    }).catch(() => alert(text));
+  }
+
+  function selectOrCycleReceiver(idx) {
+    if (!gameState) return;
+    if (gameState.selectedRecIdx === idx) {
+      const rec = gameState.scenario.receivers[idx];
+      const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
+      const len = (ROUTE_TREES[posGroup] || ROUTE_TREES.WR).length;
+      gameState.recRouteOverrides[idx] = ((gameState.recRouteOverrides[idx] || 0) + 1) % len;
+    } else {
+      gameState.selectedRecIdx = idx;
+    }
+    renderGame();
+  }
+
+  // -------------------- SAFE INITIALIZATION --------------------
+  function initApp() {
+    try {
+      if (typeof window.getRulebook !== "function") {
+        showInitError("rules.js did not load (window.getRulebook missing).");
+        return;
+      }
+      if (!Array.isArray(window.SCENARIOS) || !window.SCENARIOS.length) {
+        showInitError("scenarios.js did not load (window.SCENARIOS missing).");
+        return;
+      }
+
+      on("nav-home", "click", () => switchView("home"));
+      on("brand-center", "click", () => switchView("home"));
+
+      document.querySelectorAll(".nav-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const v = btn.dataset.view;
+          if (v === "daily") startDaily();
+          else if (v === "survivor") startSurvivor(0);
+          else if (v === "boss") startBoss();
+          else switchView(v);
+        });
+      });
+
+      on("btn-play-daily", "click", startDaily);
+      on("btn-play-doubleheader", "click", startDoubleHeader);
+      document.querySelectorAll(".mode-card").forEach((card) => {
+        card.addEventListener("click", () => {
+          const m = card.dataset.launch;
+          if (m === "survivor") startSurvivor(0);
+          else if (m === "boss") startBoss();
+          else switchView(m);
+        });
+      });
+
+      on("btn-toggle-rules", "click", () => {
+        if ($("era-rules-drawer")) $("era-rules-drawer").classList.toggle("hidden");
+      });
+      on("btn-toggle-drawing", "click", () => {
+        if (!gameState) return;
+        gameState.showRoutes = !gameState.showRoutes;
+        renderGame();
+      });
+
+      on("field-canvas", "click", (e) => {
+        if (!gameState || gameState.possession !== "user" || gameState.awaitingPAT) return;
+        const canvas = $("field-canvas");
+        const rect = canvas.getBoundingClientRect();
+        const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+        const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+        for (const r of clickableReceivers) {
+          if (Math.hypot(x - r.x, y - r.y) <= r.r) {
+            selectOrCycleReceiver(r.recIdx);
+            return;
+          }
+        }
+      });
+
+      document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (!gameState) return;
+          gameState.tempo = btn.dataset.tempo;
+          renderGame();
+        });
+      });
+
+      on("btn-timeout", "click", () => handleClockAction("timeout"));
+      on("btn-def-timeout", "click", () => handleClockAction("timeout"));
+      on("btn-spike", "click", () => handleClockAction("spike"));
+      on("btn-kneel", "click", () => handleClockAction("kneel"));
+
+      document.querySelectorAll(".cat-tab").forEach((tab) => {
+        tab.addEventListener("click", () => {
+          if (!gameState) return;
+          gameState.activeCat = tab.dataset.cat;
+          renderGame();
+        });
+      });
+
+      on("btn-pa-toggle", "click", () => {
+        if (!gameState) return;
+        gameState.playAction = !gameState.playAction;
+        renderGame();
+      });
+      on("btn-oob-toggle", "click", () => {
+        if (!gameState) return;
+        gameState.sidelineFocus = !gameState.sidelineFocus;
+        renderGame();
+      });
+
+      on("receivers-row", "click", (e) => {
+        const card = e.target.closest(".rec-card");
+        if (card) selectOrCycleReceiver(Number(card.dataset.rec));
+      });
+
+      on("plays-grid", "click", (e) => {
+        const btn = e.target.closest(".play-btn");
+        if (btn) callOffensePlay(btn.dataset.play);
+      });
+      on("def-plays-grid", "click", (e) => {
+        const btn = e.target.closest(".play-btn");
+        if (btn) callDefensePlay(btn.dataset.def);
+      });
+      on("btn-sim-def-drive", "click", simRestOfDefenseDrive);
+
+      on("btn-kick-pat", "click", () => resolvePAT("pat"));
+      on("btn-go-2pt-pass", "click", () => resolvePAT("2pt_pass"));
+      on("btn-go-2pt-run", "click", () => resolvePAT("2pt_run"));
+
+      on("filter-era", "change", renderArchive);
+      on("filter-type", "change", renderArchive);
+      on("btn-random-scenario", "click", () => {
+        launchScenario(window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)], "practice");
+      });
+      on("archive-grid", "click", (e) => {
+        const card = e.target.closest(".archive-card");
+        if (!card) return;
+        const sc = window.SCENARIOS.find((x) => x.id === card.dataset.scid);
+        if (sc) launchScenario(sc, "practice");
+      });
+
+      on("btn-share-report", "click", () => {
+        const st = playerStats;
+        const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
+        const txt = `Two-Minute Drill (2001–2026) Report Card\nGPA: ${computeGPA(st.scores)} · Drives: ${st.totalDrives} · Avg: ${avg}/100 · Survivor Best: ${st.survivorBest} · Boss: ${st.bossWins}-${st.bossLosses}`;
+        copyText(txt, $("btn-share-report"), "Copied!");
+      });
+      on("btn-reset-stats", "click", () => {
+        if (confirm("Reset all local stats, streaks, and badges?")) {
+          playerStats = defaultStats();
+          saveStats();
+          renderReportCard();
+        }
+      });
+
+      renderHome();
+    } catch (err) {
+      showInitError(err && err.message ? err.message : String(err));
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initApp);
+  } else {
+    initApp();
+  }
+})();
