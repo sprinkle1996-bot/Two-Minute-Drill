@@ -1089,3 +1089,832 @@ function formatSpot(yd, offTeam, defTeam) {
 }
 
 // === END OF PART A (Paste Part B directly below this line) ===
+/* ==========================================================================
+   TWO-MINUTE DRILL (2001–2026) — app.js (PART B: CANVAS, MODES & UI)
+   ========================================================================== */
+
+const $ = (id) => document.getElementById(id);
+
+// -------------------- DAILY SEED & WEEK HELPERS --------------------
+function getTodayKey(offsetDays = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDays);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function getDailyScenario(dateKey = getTodayKey()) {
+  // Deterministic hash from YYYY-MM-DD so everyone gets the same Daily Drive
+  let hash = 0;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash = (hash * 31 + dateKey.charCodeAt(i)) >>> 0;
+  }
+  const idx = hash % window.SCENARIOS.length;
+  const epoch = new Date("2025-01-01T00:00:00").getTime();
+  const cur = new Date(dateKey + "T00:00:00").getTime();
+  const dayNum = Math.max(1, Math.floor((cur - epoch) / 86400000) + 1);
+  return { scenario: window.SCENARIOS[idx], dayNum, idx };
+}
+
+function getDoubleHeaderSecondScenario(firstId) {
+  const pool = window.SCENARIOS.filter((sc) => sc.id !== firstId);
+  const key = getTodayKey() + "-dh2";
+  let hash = 0;
+  for (let i = 0; i < key.length; i++) hash = (hash * 33 + key.charCodeAt(i)) >>> 0;
+  return pool[hash % pool.length];
+}
+
+// -------------------- NAVIGATION & VIEW ROUTING --------------------
+function switchView(viewName) {
+  document.querySelectorAll(".view").forEach((v) => v.classList.remove("active"));
+  document.querySelectorAll(".nav-btn").forEach((b) => b.classList.remove("active"));
+
+  const target = $(`view-${viewName}`);
+  if (target) target.classList.add("active");
+
+  const navBtn = document.querySelector(`.nav-btn[data-view="${viewName}"]`);
+  if (navBtn) navBtn.classList.add("active");
+
+  if (viewName === "home") renderHome();
+  if (viewName === "practice") renderArchive();
+  if (viewName === "report") renderReportCard();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+// -------------------- HOME VIEW --------------------
+function renderHome() {
+  const { scenario, dayNum } = getDailyScenario();
+  const rules = window.getRulebook(scenario.season, scenario.isPlayoffs);
+  const todayKey = getTodayKey();
+  const doneToday = playerStats.dailyCompleted[todayKey];
+
+  $("home-daily-num").textContent = `Today's Drive · No. ${dayNum}`;
+  $("home-daily-type").textContent = scenario.gameLabel;
+  $("home-daily-era").textContent = `${scenario.season} Rules`;
+  $("home-daily-title").textContent = `${scenario.userTeam} vs ${scenario.oppTeam}: ${scenario.title}`;
+  $("home-daily-sub").textContent = `${scenario.date} · QB: ${scenario.qb} · Coach: ${scenario.coach} · ${rules.summaryLine}`;
+
+  const downStr = `${ordinal(scenario.down)} & ${scenario.toGo} at ${formatSpot(scenario.yardLine, scenario.userTeam, scenario.oppTeam)}`;
+  $("home-daily-snapshot").innerHTML = `
+    <span class="snap-chip">${scenario.userTeam} ${scenario.userScore} – ${scenario.oppScore} ${scenario.oppTeam}</span>
+    <span class="snap-chip">${scenario.quarter} · ${formatClock(scenario.clock)}</span>
+    <span class="snap-chip">${downStr}</span>
+    <span class="snap-chip">Timeouts: ${scenario.userTO}</span>
+  `;
+
+  $("btn-play-daily").textContent = doneToday
+    ? `Replay Today's Drive (Best: ${doneToday.score}/100)`
+    : "Play Today's NFL Drive";
+
+  // Week Strip (last 7 days)
+  const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  let stripHtml = "";
+  for (let offset = -6; offset <= 0; offset++) {
+    const k = getTodayKey(offset);
+    const d = new Date();
+    d.setDate(d.getDate() + offset);
+    const rec = playerStats.dailyCompleted[k];
+    stripHtml += `
+      <div class="day-box ${rec ? "done" : ""}">
+        <span>${offset === 0 ? "Today" : dayNames[d.getDay()]}</span>
+        <strong>${rec ? (rec.won ? "✓ " + rec.score : "✗ " + rec.score) : "—"}</strong>
+      </div>
+    `;
+  }
+  $("home-week-strip").innerHTML = stripHtml;
+
+  // Mode card stats
+  $("home-survivor-best").textContent = `Best streak: ${playerStats.survivorBest}`;
+  $("home-boss-record").textContent = `Record: ${playerStats.bossWins}-${playerStats.bossLosses}`;
+  $("home-archive-count").textContent = `${window.SCENARIOS.length} Real Scenarios (2001–2025)`;
+  $("home-gpa-preview").textContent = `GPA: ${computeGPA(playerStats.scores)}`;
+}
+
+// -------------------- LAUNCH MODES --------------------
+function startDaily() {
+  const { scenario } = getDailyScenario();
+  launchScenario(scenario, "daily");
+}
+
+function startDoubleHeader() {
+  const { scenario } = getDailyScenario();
+  launchScenario(scenario, "doubleheader", { dhLeg: 1, dhFirstScore: 0 });
+}
+
+function startSurvivor(currentRun = 0) {
+  const sc = window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)];
+  launchScenario(sc, "survivor", { survivorRun: currentRun });
+}
+
+function startBoss() {
+  // Pick a high-leverage trailing scenario for The Ghost
+  const pool = window.SCENARIOS.filter((s) => s.type === "comeback" || s.type === "tied");
+  const sc = pool[Math.floor(Math.random() * pool.length)];
+  launchScenario(sc, "boss");
+}
+
+function launchScenario(scenario, mode = "practice", extra = {}) {
+  gameState = createGameState(scenario, mode, extra);
+  lastFieldAnim = null;
+  $("play-result-banner").classList.add("hidden");
+  $("era-rules-drawer").classList.add("hidden");
+  switchView("game");
+  renderGame();
+}
+
+// -------------------- GAMEPLAY RENDERER --------------------
+function renderGame() {
+  const s = gameState;
+  if (!s) return;
+
+  // 1. Era Rules Banner & Drawer
+  $("era-banner-year").textContent = `${s.rules.season} NFL Rulebook`;
+  $("era-banner-summary").textContent = s.rules.summaryLine;
+  $("era-rules-drawer").innerHTML = `
+    <div class="rule-pill-box"><span>Kickoff Spot</span><strong>Own ${s.rules.kickoffSpot}${s.rules.dynamicKickoff ? " (Dynamic)" : ""}</strong></div>
+    <div class="rule-pill-box"><span>Touchback Spot</span><strong>Own ${s.rules.touchbackSpot}-yard line</strong></div>
+    <div class="rule-pill-box"><span>Extra Point (PAT)</span><strong>${s.rules.patKickYards} yds (${Math.round(s.rules.patMakeProb * 100)}% avg)</strong></div>
+    <div class="rule-pill-box"><span>Onside Kick</span><strong>${s.rules.onsideRule}</strong></div>
+    <div class="rule-pill-box"><span>Overtime Rule</span><strong>${s.rules.otRule}</strong></div>
+    <div class="rule-pill-box"><span>Def 2-Pt Return</span><strong>${s.rules.defCanReturn2Pt ? "Legal (2 pts)" : "Dead ball (pre-2015)"}</strong></div>
+  `;
+
+  // 2. Scorebug
+  $("sb-away-abbr").textContent = s.scenario.userTeam;
+  $("sb-away-score").textContent = s.userScore;
+  $("sb-away-tos").innerHTML = renderTimeoutDots(s.userTO);
+
+  $("sb-home-abbr").textContent = s.scenario.oppTeam;
+  $("sb-home-score").textContent = s.oppScore;
+  $("sb-home-tos").innerHTML = renderTimeoutDots(s.oppTO);
+
+  $("sb-qtr").textContent = s.quarter;
+  $("sb-clock").textContent = formatClock(s.clock);
+
+  const offTeam = s.possession === "user" ? s.scenario.userTeam : s.scenario.oppTeam;
+  const defTeam = s.possession === "user" ? s.scenario.oppTeam : s.scenario.userTeam;
+  const toGoLabel = s.yardLine + s.toGo >= 100 ? "Goal" : s.toGo;
+  $("sb-down").textContent = s.awaitingPAT
+    ? `PAT / 2-PT TRY · ${s.scenario.userTeam}`
+    : `${ordinal(s.down)} & ${toGoLabel} · ${formatSpot(s.yardLine, offTeam, defTeam)}`;
+
+  // 3. Win Probability & Live Grade
+  const wpPct = Math.round(s.currentWP * 100);
+  $("wp-val").textContent = `${wpPct}%`;
+  $("wp-fill").style.width = `${wpPct}%`;
+
+  const lastSnap = s.snaps[s.snaps.length - 1];
+  const deltaEl = $("wp-delta");
+  if (lastSnap) {
+    const dPct = Math.round((lastSnap.wpAfter - lastSnap.wpBefore) * 100);
+    deltaEl.textContent = dPct === 0 ? "" : (dPct > 0 ? `(+${dPct}%)` : `(${dPct}%)`);
+    deltaEl.className = `wp-delta ${dPct >= 0 ? "pos" : "neg"}`;
+  } else {
+    deltaEl.textContent = "";
+  }
+
+  const modeLabels = {
+    daily: "Daily Drive",
+    doubleheader: `Double Header (${s.dhLeg}/2)`,
+    survivor: `Survivor · Streak ${s.survivorRun}`,
+    boss: "👻 Boss: The Ghost",
+    practice: "Archive Practice"
+  };
+  $("game-mode-badge").textContent = modeLabels[s.mode] || "Practice";
+  $("drive-score-live").textContent = s.snaps.length ? `${computeDriveScore(s)}/100` : "—";
+
+  // 4. Pre-Snap Intel Bar
+  $("def-look-badge").textContent = s.possession === "user"
+    ? (s.mode === "boss" && s.ghost.adaptationNote ? `${s.defLook} 👻` : s.defLook)
+    : `${s.scenario.oppTeam} Offense`;
+  $("off-personnel-badge").textContent = s.mode === "boss" && s.ghost.adaptationNote
+    ? s.ghost.adaptationNote
+    : `QB: ${s.scenario.qb} · ${s.clockRunning ? "Clock Running" : "Clock Stopped"}`;
+  $("scenario-title-mini").textContent = `${s.scenario.gameLabel} (${s.scenario.season})`;
+
+  // 5. Latest Play Overlay Banner
+  if (lastSnap) {
+    const banner = $("play-result-banner");
+    banner.classList.remove("hidden");
+    const pill = $("result-grade-pill");
+    pill.textContent = `${lastSnap.symbol} ${lastSnap.grade}`;
+    pill.className = `grade-pill grade-${lastSnap.color}`;
+    $("result-play-text").textContent = lastSnap.text;
+    $("result-play-sub").textContent = lastSnap.bestPlayName && lastSnap.color !== "green"
+      ? `Top EV: ${lastSnap.bestPlayName}`
+      : lastSnap.callName;
+  }
+
+  // 6. Toggle Offense / Defense / PAT Consoles
+  const isPAT = s.awaitingPAT;
+  const isDef = !isPAT && s.possession === "opp";
+  const isOff = !isPAT && s.possession === "user";
+
+  $("tempo-row").classList.toggle("hidden", !isOff);
+  $("cat-tabs").classList.toggle("hidden", !isOff);
+  $("route-bar").classList.toggle("hidden", !(isOff && (s.activeCat === "pass" || s.activeCat === "rpo")));
+  $("plays-grid").classList.toggle("hidden", !isOff);
+  $("defense-console").classList.toggle("hidden", !isDef);
+  $("pat-console").classList.toggle("hidden", !isPAT);
+
+  if (isOff) renderOffenseConsole(s);
+  if (isDef) renderDefenseConsole(s);
+  if (isPAT) renderPATConsole(s);
+
+  // 7. Play-by-Play Log
+  $("log-play-count").textContent = `${s.snaps.length} snap${s.snaps.length === 1 ? "" : "s"}`;
+  $("play-log-list").innerHTML = s.snaps.slice().reverse().map((sn) => `
+    <div class="log-item">
+      <div>
+        <span class="grade-pill grade-${sn.color}" style="margin-right:6px">${sn.symbol}</span>
+        <strong>${sn.callName}:</strong> ${sn.text}
+      </div>
+      <span class="muted">${Math.round(sn.wpAfter * 100)}% WP</span>
+    </div>
+  `).join("") || `<div class="muted">Select a play to begin the drive.</div>`;
+
+  // 8. Draw Field Canvas
+  drawField(s);
+}
+
+function renderOffenseConsole(s) {
+  // Tempo chips
+  document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tempo === s.tempo);
+  });
+  $("btn-timeout").disabled = s.userTO <= 0;
+  $("btn-timeout").textContent = `Timeout (${s.userTO})`;
+  $("btn-spike").disabled = !s.clockRunning || s.down >= 4;
+
+  // Category tabs
+  document.querySelectorAll(".cat-tab").forEach((tab) => {
+    tab.classList.toggle("active", tab.dataset.cat === s.activeCat);
+  });
+
+  // Receiver route customizer
+  $("btn-pa-toggle").textContent = `Play Action: ${s.playAction ? "ON" : "OFF"}`;
+  $("btn-oob-toggle").textContent = `Sideline Focus: ${s.sidelineFocus ? "ON" : "OFF"}`;
+
+  $("receivers-row").innerHTML = s.scenario.receivers.map((r, i) => {
+    const posGroup = r.pos.startsWith("WR") ? "WR" : r.pos === "TE" ? "TE" : "RB";
+    const routes = ROUTE_TREES[posGroup] || ROUTE_TREES.WR;
+    const rIdx = s.recRouteOverrides[i] || 0;
+    const activeRoute = routes[rIdx] || routes[0];
+    return `
+      <div class="rec-card ${i === s.selectedRecIdx ? "selected" : ""}" data-rec="${i}">
+        <div class="rec-name">
+          <span>${r.name}</span>
+          <span class="muted">${r.pos} · ${r.rating}</span>
+        </div>
+        <div class="rec-meta">Route: <strong>${activeRoute.name}</strong> (tap to cycle)</div>
+      </div>
+    `;
+  }).join("");
+
+  // Plays grid
+  const plays = OFFENSE_PLAYS.filter((p) => p.cat === s.activeCat);
+  const fgDist = 100 - s.yardLine + 17;
+  $("plays-grid").innerHTML = plays.map((p) => {
+    let sub = p.desc;
+    if (p.id === "field_goal") {
+      const pct = Math.round(fgMakeProbability(fgDist, s.scenario.kickerRange || 54) * 100);
+      sub = `${fgDist}-yd attempt · ~${pct}% make rate`;
+    } else if (p.id === "onside_kick") {
+      sub = `${s.rules.season} rule: ${Math.round(s.rules.onsideProb * 100)}% recovery`;
+    }
+    return `
+      <button class="play-btn" data-play="${p.id}">
+        <strong>${p.name}</strong>
+        <span>${sub}</span>
+      </button>
+    `;
+  }).join("");
+}
+
+function renderDefenseConsole(s) {
+  $("btn-def-timeout").disabled = s.userTO <= 0;
+  $("btn-def-timeout").textContent = `Call Timeout (${s.userTO})`;
+  $("def-plays-grid").innerHTML = DEFENSE_PLAYS.map((d) => `
+    <button class="play-btn" data-def="${d.id}">
+      <strong>${d.name}</strong>
+      <span>${d.desc}</span>
+    </button>
+  `).join("");
+}
+
+function renderPATConsole(s) {
+  $("pat-title").textContent = `Touchdown ${s.scenario.userTeam}! (${s.userScore}–${s.oppScore})`;
+  $("pat-era-note").textContent = `${s.rules.season} NFL Rule: Extra Point is a ${s.rules.patKickYards}-yard kick (${Math.round(s.rules.patMakeProb * 100)}% make rate).`;
+  $("btn-kick-pat").textContent = `Kick ${s.rules.patKickYards}-Yd PAT`;
+}
+
+// -------------------- ANIMATED FIELD CANVAS --------------------
+let lastFieldAnim = null;
+
+function animateFieldPlay(anim) {
+  lastFieldAnim = { ...anim, progress: 0 };
+  const step = () => {
+    if (!lastFieldAnim || !gameState) return;
+    lastFieldAnim.progress = Math.min(1, lastFieldAnim.progress + 0.08);
+    drawField(gameState);
+    if (lastFieldAnim.progress < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+
+function drawField(s) {
+  const canvas = $("field-canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width;
+  const H = canvas.height;
+
+  // Field geometry: 10-yd end zones + 100-yd playing field = 120 yards total
+  const ezW = W / 12;
+  const yardPx = (W - 2 * ezW) / 100;
+  const xForYd = (yd) => ezW + yd * yardPx;
+
+  // 1. Turf stripes
+  for (let i = 0; i < 10; i++) {
+    ctx.fillStyle = i % 2 === 0 ? "#14532d" : "#166534";
+    ctx.fillRect(ezW + i * 10 * yardPx, 0, 10 * yardPx, H);
+  }
+
+  // 2. End Zones
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 0, ezW, H);
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(W - ezW, 0, ezW, H);
+
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,0.28)";
+  ctx.font = "900 28px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.translate(ezW / 2, H / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText(s.scenario.userTeam, 0, 0);
+  ctx.restore();
+
+  ctx.save();
+  ctx.fillStyle = "rgba(255,255,255,0.28)";
+  ctx.font = "900 28px sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.translate(W - ezW / 2, H / 2);
+  ctx.rotate(Math.PI / 2);
+  ctx.fillText(s.scenario.oppTeam, 0, 0);
+  ctx.restore();
+
+  // 3. Yard lines & numbers
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 1.5;
+  for (let yd = 0; yd <= 100; yd += 5) {
+    const x = xForYd(yd);
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, H);
+    ctx.stroke();
+
+    if (yd > 0 && yd < 100 && yd % 10 === 0) {
+      const label = yd <= 50 ? yd : 100 - yd;
+      ctx.fillStyle = "rgba(255,255,255,0.5)";
+      ctx.font = "700 14px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText(String(label), x, 22);
+      ctx.fillText(String(label), x, H - 12);
+    }
+  }
+
+  // 4. Era Touchback marker (subtle gold tick)
+  const tbX = xForYd(s.rules.touchbackSpot);
+  ctx.strokeStyle = "rgba(234, 179, 8, 0.55)";
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.moveTo(tbX, 32);
+  ctx.lineTo(tbX, H - 32);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // 5. Line of Scrimmage (blue) & First Down Line (yellow)
+  const losYd = s.possession === "user" ? s.yardLine : 100 - s.yardLine;
+  const fdYd = s.possession === "user"
+    ? Math.min(100, s.yardLine + s.toGo)
+    : Math.max(0, 100 - (s.yardLine + s.toGo));
+
+  const losX = xForYd(losYd);
+  const fdX = xForYd(fdYd);
+
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(losX, 0);
+  ctx.lineTo(losX, H);
+  ctx.stroke();
+
+  if (fdYd > 0 && fdYd < 100) {
+    ctx.strokeStyle = "#eab308";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(fdX, 0);
+    ctx.lineTo(fdX, H);
+    ctx.stroke();
+  }
+
+  // 6. Animated Ball / Route Arc
+  if (lastFieldAnim) {
+    const a = lastFieldAnim;
+    const sx = xForYd(a.startYd);
+    const ex = xForYd(a.endYd);
+    const cx = sx + (ex - sx) * a.progress;
+    const arcLift = (a.type === "pass" || a.type === "rpo" || a.type === "fg" || a.type === "punt")
+      ? Math.sin(a.progress * Math.PI) * 58
+      : Math.sin(a.progress * Math.PI) * 10;
+    const cy = H / 2 - arcLift;
+
+    ctx.strokeStyle = a.type === "turnover" ? "#ef4444" : "#facc15";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(sx, H / 2);
+    ctx.quadraticCurveTo((sx + ex) / 2, H / 2 - (a.type === "run" ? 15 : 70), cx, cy);
+    ctx.stroke();
+
+    // Football icon
+    ctx.fillStyle = "#92400e";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 9, 5.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Static football at LOS
+    ctx.fillStyle = "#92400e";
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(losX, H / 2, 8, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+// -------------------- FINISH DRIVE, SCORING & COACH MATCH --------------------
+function computeDriveScore(s) {
+  if (!s.snaps.length) return 0;
+  const avg = s.snaps.reduce((sum, sn) => sum + (sn.pts || 80), 0) / s.snaps.length;
+  return Math.round(avg);
+}
+
+function matchCoachStyle(s) {
+  const t = s.tendencies;
+  const total = Math.max(1, t.pass + t.run);
+  const passPct = t.pass / total;
+
+  if (t.trick >= 1 || t.fourthGo >= 2) return "Dan Campbell";
+  if (t.deep >= 2 && passPct > 0.65) return "Andy Reid";
+  if (passPct >= 0.72 && t.hurry >= 2) return "Sean McVay";
+  if (passPct <= 0.42) return "Jim Harbaugh";
+  if (s.userTO === 0 && s.won) return "Bill Belichick";
+  return "Kyle Shanahan";
+}
+
+function finishDrive(won) {
+  const s = gameState;
+  if (!s || s.finished) return;
+  s.finished = true;
+  s.won = won;
+
+  const baseScore = computeDriveScore(s);
+  const finalScore = Math.min(100, Math.max(15, Math.round(baseScore * 0.8 + (won ? 20 : 0))));
+  const percentile = Math.min(99, Math.max(5, Math.round(100 - finalScore * 0.88)));
+  const coachMatch = matchCoachStyle(s);
+  const emojiGrid = s.snaps.map((sn) => sn.emoji || "🟨").join("") || "🟩";
+
+  // Update persistent stats
+  playerStats.totalDrives += 1;
+  if (won) playerStats.totalWins += 1;
+  if (won && !s.scenario.realCoachWon) playerStats.beatRealCoachCount += 1;
+  playerStats.scores.push(finalScore);
+  playerStats.coachTallies[coachMatch] = (playerStats.coachTallies[coachMatch] || 0) + 1;
+
+  // Mode-specific tracking
+  const todayKey = getTodayKey();
+  if (s.mode === "daily") {
+    const prev = playerStats.dailyCompleted[todayKey];
+    if (!prev || finalScore > prev.score) {
+      playerStats.dailyCompleted[todayKey] = { score: finalScore, won, grid: emojiGrid, scenarioId: s.scenario.id };
+    }
+    if (playerStats.lastDailyDate !== todayKey) {
+      playerStats.streak += 1;
+      playerStats.lastDailyDate = todayKey;
+      if (playerStats.streak % 5 === 0) playerStats.freezes += 1;
+    }
+  } else if (s.mode === "survivor") {
+    if (won) {
+      s.survivorRun += 1;
+      if (s.survivorRun > playerStats.survivorBest) playerStats.survivorBest = s.survivorRun;
+    }
+  } else if (s.mode === "boss") {
+    if (won) playerStats.bossWins += 1;
+    else playerStats.bossLosses += 1;
+  }
+
+  // Unlock Badges
+  if (won && s.startWP <= 0.25) playerStats.badges.miracle = true;
+  if (won && !s.scenario.realCoachWon) playerStats.badges.rewrite = true;
+  if (finalScore >= 92) playerStats.badges.mastermind = true;
+  if (s.mode === "boss" && won) playerStats.badges.ghostbuster = true;
+  if (playerStats.survivorBest >= 3) playerStats.badges.survivor3 = true;
+  if (s.rules.season <= 2010 && won) playerStats.badges.oldschool = true;
+
+  // Push recent history
+  playerStats.history.unshift({
+    date: todayKey,
+    title: `${s.scenario.season} ${s.scenario.userTeam} vs ${s.scenario.oppTeam}`,
+    mode: s.mode,
+    won,
+    score: finalScore,
+    grid: emojiGrid
+  });
+  playerStats.history = playerStats.history.slice(0, 25);
+  saveStats();
+
+  // Populate Results View
+  const banner = $("res-outcome-banner");
+  banner.textContent = won ? "DRIVE VICTORY" : "DRIVE FALLS SHORT";
+  banner.className = `results-banner ${won ? "win" : "loss"}`;
+
+  $("res-scenario-name").textContent = `${s.scenario.gameLabel} (${s.scenario.season}): ${s.scenario.title}`;
+  $("res-final-score").textContent = `Final: ${s.scenario.userTeam} ${s.userScore} – ${s.oppScore} ${s.scenario.oppTeam} · ${s.rules.season} Rulebook`;
+  $("res-score-num").textContent = `${finalScore}/100`;
+  $("res-percentile").textContent = `Top ${percentile}%`;
+  $("res-coach-match").textContent = coachMatch;
+  $("res-emoji-grid").textContent = emojiGrid;
+  $("res-history-text").textContent = s.scenario.realSummary;
+
+  // Dynamic "Continue" button based on mode
+  const nextBtn = $("btn-res-next");
+  if (s.mode === "doubleheader" && s.dhLeg === 1) {
+    nextBtn.textContent = "Play Game 2 of Double Header →";
+    nextBtn.onclick = () => {
+      const sc2 = getDoubleHeaderSecondScenario(s.scenario.id);
+      launchScenario(sc2, "doubleheader", { dhLeg: 2, dhFirstScore: finalScore });
+    };
+  } else if (s.mode === "survivor" && won) {
+    nextBtn.textContent = `Next Survivor Drive (Streak: ${s.survivorRun}) →`;
+    nextBtn.onclick = () => startSurvivor(s.survivorRun);
+  } else {
+    nextBtn.textContent = "View Season Report Card";
+    nextBtn.onclick = () => switchView("report");
+  }
+
+  // Copy shareable result
+  $("btn-copy-share").onclick = () => {
+    const shareText = [
+      `Two-Minute Drill (${s.scenario.season} Rules)`,
+      `${s.scenario.gameLabel}: ${s.scenario.userTeam} ${s.userScore}-${s.oppScore} ${s.scenario.oppTeam} ${won ? "🏆" : "❌"}`,
+      `${emojiGrid} (${finalScore}/100 · Coach Match: ${coachMatch})`
+    ].join("\n");
+    copyText(shareText, $("btn-copy-share"), "Copied!");
+  };
+
+  $("btn-res-replay").onclick = () => launchScenario(s.scenario, s.mode);
+  $("btn-res-home").onclick = () => switchView("home");
+
+  switchView("results");
+}
+
+// -------------------- ARCHIVE / PRACTICE VIEW --------------------
+function renderArchive() {
+  const eraFilter = $("filter-era").value;
+  const typeFilter = $("filter-type").value;
+
+  const list = window.SCENARIOS.filter((sc) => {
+    const r = window.getRulebook(sc.season, sc.isPlayoffs);
+    if (eraFilter !== "all" && r.eraBucket !== eraFilter) return false;
+    if (typeFilter !== "all" && sc.type !== typeFilter) return false;
+    return true;
+  });
+
+  $("archive-grid").innerHTML = list.map((sc) => {
+    const r = window.getRulebook(sc.season, sc.isPlayoffs);
+    return `
+      <div class="archive-card" data-scid="${sc.id}">
+        <div class="hero-meta" style="margin-bottom:0.35rem">
+          <span class="pill pill-era">${sc.season} Rules</span>
+          <span class="pill pill-muted">${sc.gameLabel}</span>
+        </div>
+        <h4>${sc.userTeam} vs ${sc.oppTeam} · ${sc.title}</h4>
+        <p>${sc.userTeam} ${sc.userScore}–${sc.oppScore} ${sc.oppTeam} · ${sc.quarter} ${formatClock(sc.clock)} · ${r.summaryLine}</p>
+      </div>
+    `;
+  }).join("") || `<p class="muted">No scenarios match those filters.</p>`;
+}
+
+// -------------------- SEASON REPORT CARD --------------------
+const BADGE_DEFS = [
+  { id: "miracle", title: "Miracle Worker", desc: "Win a drive starting under 25% Win Prob" },
+  { id: "rewrite", title: "History Rewritten", desc: "Win a real scenario the NFL coach lost" },
+  { id: "mastermind", title: "Offensive Mastermind", desc: "Score 92+ on a single drive" },
+  { id: "ghostbuster", title: "Ghostbuster", desc: "Defeat The Ghost in Boss Mode" },
+  { id: "survivor3", title: "Clutch Survivor", desc: "Reach a 3-game Survivor streak" },
+  { id: "oldschool", title: "Old School Rules", desc: "Win a 2001–2010 era game (30-yd KO / 20-yd TB)" }
+];
+
+function computeGPA(scores) {
+  if (!scores.length) return "—";
+  const avg = scores.reduce((a, b) => a + b, 0) / scores.length;
+  if (avg >= 93) return "A+";
+  if (avg >= 88) return "A";
+  if (avg >= 83) return "A-";
+  if (avg >= 78) return "B+";
+  if (avg >= 72) return "B";
+  if (avg >= 65) return "C+";
+  return "C";
+}
+
+function renderReportCard() {
+  const st = playerStats;
+  const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
+  const winRate = st.totalDrives ? Math.round((st.totalWins / st.totalDrives) * 100) : 0;
+
+  $("rc-gpa").textContent = computeGPA(st.scores);
+  $("rc-total").textContent = st.totalDrives;
+  $("rc-winrate").textContent = `${winRate}%`;
+  $("rc-avg").textContent = `${avg}/100`;
+  $("rc-beat-coach").textContent = `${st.beatRealCoachCount}×`;
+
+  $("rc-badges").innerHTML = BADGE_DEFS.map((b) => `
+    <div class="badge-item ${st.badges[b.id] ? "unlocked" : ""}">
+      <strong>${st.badges[b.id] ? "🏅 " : "🔒 "}${b.title}</strong>
+      <span>${b.desc}</span>
+    </div>
+  `).join("");
+
+  const coaches = Object.entries(st.coachTallies).sort((a, b) => b[1] - a[1]);
+  $("rc-coaches").innerHTML = coaches.length
+    ? coaches.map(([name, cnt]) => `<span class="snap-chip">${name} (${cnt})</span>`).join("")
+    : `<span class="muted">Complete a drive to unlock your NFL coach comp.</span>`;
+
+  $("rc-history").innerHTML = st.history.map((h) => `
+    <div class="log-item">
+      <div><strong>${h.title}</strong> <span class="muted">(${h.mode})</span></div>
+      <div>${h.grid} · <strong>${h.won ? "W" : "L"} ${h.score}</strong></div>
+    </div>
+  `).join("") || `<div class="muted">No completed drives yet.</div>`;
+}
+
+// -------------------- UTILITIES --------------------
+function renderTimeoutDots(count) {
+  let html = "";
+  for (let i = 0; i < 3; i++) {
+    html += `<span class="to-dot ${i < count ? "" : "used"}"></span>`;
+  }
+  return html;
+}
+
+function ordinal(n) {
+  return n === 1 ? "1st" : n === 2 ? "2nd" : n === 3 ? "3rd" : "4th";
+}
+
+function copyText(text, btn, doneLabel) {
+  navigator.clipboard?.writeText(text).then(() => {
+    const orig = btn.textContent;
+    btn.textContent = doneLabel;
+    setTimeout(() => (btn.textContent = orig), 1800);
+  }).catch(() => alert(text));
+}
+
+// -------------------- EVENT WIRING & INIT --------------------
+document.addEventListener("DOMContentLoaded", () => {
+  // Top nav
+  $("nav-home").addEventListener("click", () => switchView("home"));
+  document.querySelectorAll(".nav-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.view;
+      if (v === "daily") startDaily();
+      else if (v === "survivor") startSurvivor(0);
+      else if (v === "boss") startBoss();
+      else switchView(v);
+    });
+  });
+
+  // Home CTA & Mode Cards
+  $("btn-play-daily").addEventListener("click", startDaily);
+  $("btn-play-doubleheader").addEventListener("click", startDoubleHeader);
+  document.querySelectorAll(".mode-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      const m = card.dataset.launch;
+      if (m === "survivor") startSurvivor(0);
+      else if (m === "boss") startBoss();
+      else switchView(m);
+    });
+  });
+
+  // Era Rules drawer toggle
+  $("btn-toggle-rules").addEventListener("click", () => {
+    $("era-rules-drawer").classList.toggle("hidden");
+  });
+
+  // Tempo & Clock buttons
+  document.querySelectorAll("#tempo-row .chip[data-tempo]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!gameState) return;
+      gameState.tempo = btn.dataset.tempo;
+      renderGame();
+    });
+  });
+  $("btn-timeout").addEventListener("click", () => handleClockAction("timeout"));
+  $("btn-def-timeout").addEventListener("click", () => handleClockAction("timeout"));
+  $("btn-spike").addEventListener("click", () => handleClockAction("spike"));
+  $("btn-kneel").addEventListener("click", () => handleClockAction("kneel"));
+
+  // Category tabs
+  document.querySelectorAll(".cat-tab").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      if (!gameState) return;
+      gameState.activeCat = tab.dataset.cat;
+      renderGame();
+    });
+  });
+
+  // PA & Sideline toggles
+  $("btn-pa-toggle").addEventListener("click", () => {
+    if (!gameState) return;
+    gameState.playAction = !gameState.playAction;
+    renderGame();
+  });
+  $("btn-oob-toggle").addEventListener("click", () => {
+    if (!gameState) return;
+    gameState.sidelineFocus = !gameState.sidelineFocus;
+    renderGame();
+  });
+
+  // Receiver selection & route cycling (delegated)
+  $("receivers-row").addEventListener("click", (e) => {
+    const card = e.target.closest(".rec-card");
+    if (!card || !gameState) return;
+    const idx = Number(card.dataset.rec);
+    if (gameState.selectedRecIdx === idx) {
+      // Cycle route for this receiver
+      const rec = gameState.scenario.receivers[idx];
+      const posGroup = rec.pos.startsWith("WR") ? "WR" : rec.pos === "TE" ? "TE" : "RB";
+      const len = (ROUTE_TREES[posGroup] || ROUTE_TREES.WR).length;
+      gameState.recRouteOverrides[idx] = ((gameState.recRouteOverrides[idx] || 0) + 1) % len;
+    } else {
+      gameState.selectedRecIdx = idx;
+    }
+    renderGame();
+  });
+
+  // Offensive & Defensive Play Grids (delegated)
+  $("plays-grid").addEventListener("click", (e) => {
+    const btn = e.target.closest(".play-btn");
+    if (btn) callOffensePlay(btn.dataset.play);
+  });
+  $("def-plays-grid").addEventListener("click", (e) => {
+    const btn = e.target.closest(".play-btn");
+    if (btn) callDefensePlay(btn.dataset.def);
+  });
+  $("btn-sim-def-drive").addEventListener("click", simRestOfDefenseDrive);
+
+  // PAT buttons
+  $("btn-kick-pat").addEventListener("click", () => resolvePAT("pat"));
+  $("btn-go-2pt-pass").addEventListener("click", () => resolvePAT("2pt_pass"));
+  $("btn-go-2pt-run").addEventListener("click", () => resolvePAT("2pt_run"));
+
+  // Archive filters & click
+  $("filter-era").addEventListener("change", renderArchive);
+  $("filter-type").addEventListener("change", renderArchive);
+  $("btn-random-scenario").addEventListener("click", () => {
+    const sc = window.SCENARIOS[Math.floor(Math.random() * window.SCENARIOS.length)];
+    launchScenario(sc, "practice");
+  });
+  $("archive-grid").addEventListener("click", (e) => {
+    const card = e.target.closest(".archive-card");
+    if (!card) return;
+    const sc = window.SCENARIOS.find((x) => x.id === card.dataset.scid);
+    if (sc) launchScenario(sc, "practice");
+  });
+
+  // Report Card buttons
+  $("btn-share-report").addEventListener("click", () => {
+    const st = playerStats;
+    const avg = st.scores.length ? Math.round(st.scores.reduce((a, b) => a + b, 0) / st.scores.length) : 0;
+    const txt = `Two-Minute Drill (2001–2026) Report Card\nGPA: ${computeGPA(st.scores)} · Drives: ${st.totalDrives} · Avg: ${avg}/100 · Survivor Best: ${st.survivorBest} · Boss: ${st.bossWins}-${st.bossLosses}`;
+    copyText(txt, $("btn-share-report"), "Copied!");
+  });
+  $("btn-reset-stats").addEventListener("click", () => {
+    if (confirm("Reset all local stats, streaks, and badges?")) {
+      playerStats = defaultStats();
+      saveStats();
+      renderReportCard();
+    }
+  });
+
+  // Initial render
+  renderHome();
+});
